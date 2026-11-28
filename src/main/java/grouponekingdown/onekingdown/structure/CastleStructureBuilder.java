@@ -7,6 +7,7 @@ import net.minecraft.core.Vec3i;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -14,17 +15,15 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.phys.AABB;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.phys.AABB;
 
 public class CastleStructureBuilder {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -43,8 +42,15 @@ public class CastleStructureBuilder {
         prepareTerritoryPlatform(level, kingdom, theme);
 
         // 3. Construir Castelo no centro + Quartel (Leste) + Mina (Oeste) + Plantacao (Norte)
-        if (!tryPlaceNbt(level, "castle_tier_" + tier, kingdom.getCenterPos())) {
+        String castleNbt = getCastleNbtForTier(tier);
+        boolean placedCastle = (castleNbt != null) && tryPlaceNbt(level, castleNbt, kingdom.getCenterPos().below());
+        if (!placedCastle) {
+            placedCastle = tryPlaceNbt(level, "castle_tier_" + tier, kingdom.getCenterPos());
+        }
+        if (!placedCastle) {
             buildProceduralCastle(level, kingdom, tier);
+        } else {
+            clearContainersInArea(level, kingdom.getCenterPos(), 20);
         }
 
         if (!tryPlaceNbt(level, "barracks_tier_" + tier, kingdom.getBarracksPos())) {
@@ -96,6 +102,9 @@ public class CastleStructureBuilder {
         restoreItemsToArea(level, kingdom.getCenterPos(), 20, savedCastleItems);
 
         restoreFallbackChests(level, kingdom, savedCastleItems);
+
+        // 7. Garante que nenhum item solto ficou no chao apos posicionar NBTs e caminhos
+        clearDroppedItems(level, kingdom);
     }
 
     private static void placeKingdomBanners(ServerLevel level, KingdomData.Kingdom kingdom) {
@@ -116,6 +125,13 @@ public class CastleStructureBuilder {
         level.setBlock(new BlockPos(cx + 2, cy + 1, cz + gateDist), bannerState, Block.UPDATE_ALL);
         level.setBlock(new BlockPos(cx - 2, cy + 1, cz - gateDist), bannerState, Block.UPDATE_ALL);
         level.setBlock(new BlockPos(cx + 2, cy + 1, cz - gateDist), bannerState, Block.UPDATE_ALL);
+    }
+
+    private static String getCastleNbtForTier(int tier) {
+        if (tier == 3) {
+            return "castelo_nv3";
+        }
+        return null;
     }
 
     private static String getFarmNbtForTier(int tier) {

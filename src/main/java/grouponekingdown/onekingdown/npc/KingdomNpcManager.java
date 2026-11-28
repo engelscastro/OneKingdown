@@ -48,6 +48,26 @@ public class KingdomNpcManager {
     }
 
     /**
+     * Encontra o primeiro Y seguro (piso solido abaixo e 2 blocos livres para corpo e cabeca).
+     */
+    public static int findSafeStandingY(ServerLevel level, int x, int startY, int z) {
+        for (int y = startY; y <= startY + 20; y++) {
+            BlockPos feet = new BlockPos(x, y, z);
+            BlockPos head = feet.above();
+            BlockPos floor = feet.below();
+
+            boolean hasFloor = !level.getBlockState(floor).getCollisionShape(level, floor).isEmpty();
+            boolean feetFree = level.getBlockState(feet).getCollisionShape(level, feet).isEmpty();
+            boolean headFree = level.getBlockState(head).getCollisionShape(level, head).isEmpty();
+
+            if (hasFloor && feetFree && headFree) {
+                return y;
+            }
+        }
+        return startY + 1;
+    }
+
+    /**
      * Garante que o Rei, os 3 gerenciadores, trabalhadores visuais e guardas ativos existam no reino.
      */
     public static void syncKingdomNpcs(ServerLevel level, KingdomData.Kingdom kingdom) {
@@ -66,6 +86,14 @@ public class KingdomNpcManager {
         int currentMiners = 0;
         int currentFarmers = 0;
 
+        int kingY = findSafeStandingY(level, kingdom.centerX, kingdom.centerY, kingdom.centerZ - 1);
+        BlockPos barracksPos = kingdom.getBarracksPos();
+        int barracksY = findSafeStandingY(level, barracksPos.getX(), barracksPos.getY(), barracksPos.getZ());
+        BlockPos minePos = kingdom.getMinePos();
+        int mineY = findSafeStandingY(level, minePos.getX(), minePos.getY(), minePos.getZ());
+        BlockPos farmPos = kingdom.getFarmPos();
+        int farmY = findSafeStandingY(level, farmPos.getX(), farmPos.getY(), farmPos.getZ() + 2);
+
         for (Entity e : existing) {
             if (!e.isAlive()) continue;
 
@@ -77,22 +105,19 @@ public class KingdomNpcManager {
             switch (role) {
                 case ROLE_KING -> {
                     hasKing = true;
-                    e.teleportTo(kingdom.centerX + 0.5, kingdom.centerY + 1.0, kingdom.centerZ - 1.0);
+                    e.teleportTo(kingdom.centerX + 0.5, kingY, kingdom.centerZ - 1.0);
                 }
                 case ROLE_GUARD_LEADER -> {
                     hasGuardLeader = true;
-                    BlockPos p = kingdom.getBarracksPos();
-                    e.teleportTo(p.getX() + 0.5, p.getY() + 1.0, p.getZ() + 0.5);
+                    e.teleportTo(barracksPos.getX() + 0.5, barracksY, barracksPos.getZ() + 0.5);
                 }
                 case ROLE_MINE_MASTER -> {
                     hasMineMaster = true;
-                    BlockPos p = kingdom.getMinePos();
-                    e.teleportTo(p.getX() + 0.5, p.getY() + 1.0, p.getZ() + 0.5);
+                    e.teleportTo(minePos.getX() + 0.5, mineY, minePos.getZ() + 0.5);
                 }
                 case ROLE_FARM_MASTER -> {
                     hasFarmMaster = true;
-                    BlockPos p = kingdom.getFarmPos();
-                    e.teleportTo(p.getX() + 0.5, p.getY() + 1.0, p.getZ() + 2.0);
+                    e.teleportTo(farmPos.getX() + 0.5, farmY, farmPos.getZ() + 2.0);
                 }
                 case ROLE_GUARD_UNIT -> currentGuards++;
                 case ROLE_MINER_UNIT -> currentMiners++;
@@ -114,28 +139,25 @@ public class KingdomNpcManager {
         // 1. O Rei (vulneravel a monstros nas invasoes, protegido pelos guardas)
         if (!hasKing) {
             spawnStationaryNpc(level, kingdom, ROLE_KING, "§6§lRei de " + kingdom.ownerName,
-                    kingdom.centerX + 0.5, kingdom.centerY + 1.0, kingdom.centerZ - 1.0, false);
+                    kingdom.centerX + 0.5, kingY, kingdom.centerZ - 1.0, false);
         }
 
         // 2. Lider da Guarda (Quartel)
         if (!hasGuardLeader) {
-            BlockPos p = kingdom.getBarracksPos();
             spawnStationaryNpc(level, kingdom, ROLE_GUARD_LEADER, "§c§lLíder da Guarda",
-                    p.getX() + 0.5, p.getY() + 1.0, p.getZ() + 0.5, true);
+                    barracksPos.getX() + 0.5, barracksY, barracksPos.getZ() + 0.5, true);
         }
 
         // 3. Mestre da Mina (Mina)
         if (!hasMineMaster) {
-            BlockPos p = kingdom.getMinePos();
             spawnStationaryNpc(level, kingdom, ROLE_MINE_MASTER, "§b§lMestre da Mina",
-                    p.getX() + 0.5, p.getY() + 1.0, p.getZ() + 0.5, true);
+                    minePos.getX() + 0.5, mineY, minePos.getZ() + 0.5, true);
         }
 
         // 4. Mestre da Fazenda (Plantacao)
         if (!hasFarmMaster) {
-            BlockPos p = kingdom.getFarmPos();
             spawnStationaryNpc(level, kingdom, ROLE_FARM_MASTER, "§a§lMestre da Fazenda",
-                    p.getX() + 0.5, p.getY() + 1.0, p.getZ() + 2.0, true);
+                    farmPos.getX() + 0.5, farmY, farmPos.getZ() + 2.0, true);
         }
 
         // 5. Guardas ativos patrulhando o castelo e atacando monstros
@@ -177,8 +199,11 @@ public class KingdomNpcManager {
         Mob guard = ModEntities.KINGDOM_GUARD.get().create(level, EntitySpawnReason.COMMAND);
         if (guard == null) return;
 
-        double offsetX = ((index % 3) - 1) * 3.0;
-        guard.setPos(kingdom.centerX + offsetX, kingdom.centerY + 1.0, kingdom.centerZ + 4.0);
+        int offsetX = ((index % 3) - 1) * 3;
+        int gx = kingdom.centerX + offsetX;
+        int gz = kingdom.centerZ + 4;
+        int gy = findSafeStandingY(level, gx, kingdom.centerY, gz);
+        guard.setPos(gx + 0.5, gy, gz + 0.5);
         guard.setCustomName(Component.literal("§9Guarda Real"));
         guard.setCustomNameVisible(true);
         guard.setPersistenceRequired();
@@ -312,8 +337,11 @@ public class KingdomNpcManager {
         Mob guard = ModEntities.KINGDOM_GUARD.get().create(level, EntitySpawnReason.COMMAND);
         if (guard == null) return;
 
-        double offsetX = ((index % 3) - 1) * 3.0;
-        guard.setPos(kingdom.centerX + offsetX, kingdom.centerY + 1.0, kingdom.centerZ + 4.0);
+        int offsetX = ((index % 3) - 1) * 3;
+        int gx = kingdom.centerX + offsetX;
+        int gz = kingdom.centerZ + 4;
+        int gy = findSafeStandingY(level, gx, kingdom.centerY, gz);
+        guard.setPos(gx + 0.5, gy, gz + 0.5);
         String label = ("ARCHER".equals(unitType) ? "§9Arqueiro" : "§9Guerreiro") + " Nv." + unitLevel;
         guard.setCustomName(Component.literal(label));
         guard.setCustomNameVisible(true);
@@ -335,7 +363,8 @@ public class KingdomNpcManager {
 
         boolean isMiner = "MINER".equals(unitType);
         BlockPos base = isMiner ? kingdom.getMinePos() : kingdom.getFarmPos();
-        worker.setPos(base.getX() + 1.5, base.getY() + 1.0, base.getZ() + 1.5);
+        int wy = findSafeStandingY(level, base.getX() + 1, base.getY(), base.getZ() + 1);
+        worker.setPos(base.getX() + 1.5, wy, base.getZ() + 1.5);
         String label = (isMiner ? "§7Mineiro" : "§2Fazendeiro") + " Nv." + unitLevel;
         worker.setCustomName(Component.literal(label));
         worker.setCustomNameVisible(true);

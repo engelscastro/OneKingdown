@@ -82,4 +82,8 @@ public class KingdomHudOverlay {
 
         gui.pose().popMatrix();
     }
+    public static int getBottomY() {
+        int boxHeight = collapsed ? COLLAPSED_HEIGHT : EXPANDED_HEIGHT;
+        return MARGIN + Math.round(boxHeight * SCALE);
+    }
 }

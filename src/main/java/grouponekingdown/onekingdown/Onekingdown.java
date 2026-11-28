@@ -1,6 +1,7 @@
 package grouponekingdown.onekingdown;
 
 import com.mojang.logging.LogUtils;
+import grouponekingdown.onekingdown.client.gui.GeneralCommandOverlay;
 import grouponekingdown.onekingdown.client.gui.KingdomMinimapOverlay;
 import grouponekingdown.onekingdown.client.map.WorldMapCache;
 import grouponekingdown.onekingdown.client.renderer.KingdomGuardRenderer;
@@ -10,6 +11,7 @@ import grouponekingdown.onekingdown.kingdom.KingdomEvents;
 import grouponekingdown.onekingdown.kingdom.KingdomHudOverlay;
 import grouponekingdown.onekingdown.kingdom.KingdomHudPayload;
 import grouponekingdown.onekingdown.npc.ModEntities;
+import grouponekingdown.onekingdown.structure.ProgressiveStructureBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -87,11 +89,13 @@ public class Onekingdown {
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onBlockPlace);
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onRegisterCommands);
 
-        // Registro do sistema de invasoes
+        // Registro do sistema de invasoes e construcao progressiva
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) ->
                 InvasionCommand.register(event.getDispatcher()));
-        NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) ->
-                InvasionManager.tick(event.getServer().overworld()));
+        NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> {
+            InvasionManager.tick(event.getServer().overworld());
+            ProgressiveStructureBuilder.tick(event.getServer().overworld());
+        });
 
         modEventBus.addListener(this::addCreative);
     }
@@ -119,6 +123,7 @@ public class Onekingdown {
         public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
             KingdomHudOverlay.onRegisterKeyMappings(event);
             KingdomMinimapOverlay.onRegisterKeyMappings(event);
+            GeneralCommandOverlay.onRegisterKeyMappings(event);
         }
 
         @SubscribeEvent
@@ -132,6 +137,9 @@ public class Onekingdown {
             LOGGER.info("MINECRAFT NAME >> {}", Minecraft.getInstance().getUser().getName());
             NeoForge.EVENT_BUS.addListener(KingdomHudOverlay::onRenderGui);
             NeoForge.EVENT_BUS.addListener(KingdomHudOverlay::onClientTick);
+            NeoForge.EVENT_BUS.addListener(GeneralCommandOverlay::onRenderGui);
+            NeoForge.EVENT_BUS.addListener(GeneralCommandOverlay::onClientTick);
+            NeoForge.EVENT_BUS.addListener(GeneralCommandOverlay::onInteraction);
             NeoForge.EVENT_BUS.addListener(KingdomMinimapOverlay::onRenderGui);
             NeoForge.EVENT_BUS.addListener(KingdomMinimapOverlay::onClientTick);
             NeoForge.EVENT_BUS.addListener(WorldMapCache::onClientTick);

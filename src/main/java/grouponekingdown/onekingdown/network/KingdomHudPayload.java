@@ -1,13 +1,7 @@
 package grouponekingdown.onekingdown.kingdom;
 
 import grouponekingdown.onekingdown.Onekingdown;
-import grouponekingdown.onekingdown.network.ConfirmRoomSetupPayload;
-import grouponekingdown.onekingdown.network.HireUnitPayload;
-import grouponekingdown.onekingdown.network.JoinRoomCodePayload;
-import grouponekingdown.onekingdown.network.OpenMapPayload;
-import grouponekingdown.onekingdown.network.OpenRecruiterPayload;
-import grouponekingdown.onekingdown.network.OpenRoomSetupPayload;
-import grouponekingdown.onekingdown.network.RequestMapPayload;
+import grouponekingdown.onekingdown.network.*;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -107,5 +101,11 @@ public record KingdomHudPayload(
                 JoinRoomCodePayload.STREAM_CODEC,
                 JoinRoomCodePayload::handleOnServer
         );
+        registrar.playToServer(
+                PlaceStructurePayload.TYPE,
+                PlaceStructurePayload.STREAM_CODEC,
+                PlaceStructurePayload::handleOnServer
+        );
     }
+
 }
