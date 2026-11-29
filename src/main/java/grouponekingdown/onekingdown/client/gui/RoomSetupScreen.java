@@ -19,6 +19,7 @@ public class RoomSetupScreen extends Screen {
     private boolean joinTabActive;
 
     private int selectedPlayers;
+    private boolean mapOpen = true;
     private final KingdomTheme[] slotThemes = new KingdomTheme[MAX_SLOTS];
     private final KingdomTheme.BannerColor[] slotBanners = new KingdomTheme.BannerColor[MAX_SLOTS];
 
@@ -97,7 +98,7 @@ public class RoomSetupScreen extends Screen {
         }
 
         int availH = this.height - (marginY * 2);
-        int headerH = 72 + this.tabsOffsetY;
+        int headerH = 94 + this.tabsOffsetY;
         int footerH = 44;
         int idealRowH = 20;
         int idealGap = 4;
@@ -194,6 +195,7 @@ public class RoomSetupScreen extends Screen {
 
         int codeRowY = this.topY + 22 + this.tabsOffsetY;
         int playersRowY = this.topY + 46 + this.tabsOffsetY;
+        int mapRowY = this.topY + 70 + this.tabsOffsetY;
 
         // Botao Copiar Codigo ancorado a direita
         int copyBtnW = this.compactMode ? 64 : 92;
@@ -219,6 +221,16 @@ public class RoomSetupScreen extends Screen {
                 this.init();
             }
         }).bounds(this.countControlsX + 52, playersRowY, 20, 18).build());
+
+        // Botao Mapa: Aberto / Fechado
+        int mapBtnW = this.compactMode ? 88 : 112;
+        this.addRenderableWidget(Button.builder(
+                Component.literal(mapOpen ? "Mapa: Aberto" : "Mapa: Fechado"),
+                btn -> {
+                    mapOpen = !mapOpen;
+                    btn.setMessage(Component.literal(mapOpen ? "Mapa: Aberto" : "Mapa: Fechado"));
+                }
+        ).bounds(this.innerRight - mapBtnW, mapRowY, mapBtnW, 18).build());
 
         // Linhas responsivas para cada jogador ativo
         for (int i = 0; i < selectedPlayers; i++) {
@@ -256,7 +268,7 @@ public class RoomSetupScreen extends Screen {
                 themes[i] = slotThemes[i].ordinal();
                 banners[i] = slotBanners[i].ordinal();
             }
-            ClientPacketDistributor.sendToServer(new ConfirmRoomSetupPayload(selectedPlayers, themes, banners));
+            ClientPacketDistributor.sendToServer(new ConfirmRoomSetupPayload(selectedPlayers, themes, banners, mapOpen));
             this.onClose();
         }).bounds(centerX - (startBtnW / 2), startBtnY, startBtnW, 20).build());
     }
@@ -291,6 +303,9 @@ public class RoomSetupScreen extends Screen {
             String playersLabel = this.compactMode ? "Jogadores (Max 5):" : "Jogadores na Sala (Max 5):";
             gui.text(this.font, playersLabel, this.innerLeft, this.topY + 51 + this.tabsOffsetY, 0xFFFFFFFF);
             gui.centeredText(this.font, String.valueOf(selectedPlayers), this.countControlsX + 36, this.topY + 51 + this.tabsOffsetY, 0xFFFFD700);
+
+            String mapLabel = this.compactMode ? "Minimapa / Mapa:" : "Visibilidade do Mapa:";
+            gui.text(this.font, mapLabel, this.innerLeft, this.topY + 75 + this.tabsOffsetY, 0xFFFFFFFF);
 
             for (int i = 0; i < selectedPlayers; i++) {
                 int rowY = this.rowsStartY + (i * this.rowStep);

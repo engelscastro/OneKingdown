@@ -57,6 +57,7 @@ public record RequestMapPayload() implements CustomPacketPayload {
             boolean hasInvasion = InvasionManager.isRunning() && InvasionManager.getCitadelPos() != null;
             BlockPos citadel = InvasionManager.getCitadelPos();
             String invasionName = InvasionManager.getActiveInvasionName();
+            boolean mapOpen = manager == null || manager.isMapOpenForPlayer(player.getUUID());
 
             PacketDistributor.sendToPlayer(player, new OpenMapPayload(
                     castleX, castleZ,
@@ -66,7 +67,8 @@ public record RequestMapPayload() implements CustomPacketPayload {
                     hasInvasion,
                     invasionName,
                     hasInvasion ? citadel.getX() : 0,
-                    hasInvasion ? citadel.getZ() : 0
+                    hasInvasion ? citadel.getZ() : 0,
+                    mapOpen
             ));
         });
     }

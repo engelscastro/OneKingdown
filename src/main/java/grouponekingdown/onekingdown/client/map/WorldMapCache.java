@@ -15,15 +15,22 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class WorldMapCache {
 
-    private static final int SCAN_RADIUS_CHUNKS = 3;
-    private static final int SCAN_INTERVAL_TICKS = 20;
+    private static final int SCAN_RADIUS_CHUNKS = 5;
+    private static final int SCAN_INTERVAL_TICKS = 8;
+    private static final int MAX_CHUNKS_PER_CYCLE = 6;
 
     // Guarda 16x16 pixels (ARGB) por chunk descoberto
     private static final Map<Long, int[]> CHUNK_PIXELS = new ConcurrentHashMap<>();
     private static ResourceKey<Level> lastDimension = null;
     private static int tickCounter = 0;
+    private static int refreshCursor = 0;
 
     private WorldMapCache() {}
+
+    public static void clear() {
+        CHUNK_PIXELS.clear();
+        refreshCursor = 0;
+    }
 
     private static long chunkKey(int cx, int cz) {
         return (((long) cx) & 0xFFFFFFFFL) | ((((long) cz) & 0xFFFFFFFFL) << 32);
@@ -33,16 +40,15 @@ public final class WorldMapCache {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) {
             if (!CHUNK_PIXELS.isEmpty()) {
-                CHUNK_PIXELS.clear();
+                clear();
                 lastDimension = null;
             }
             return;
         }
 
-        // Limpa o cache ao trocar de dimensao
         ResourceKey<Level> dim = mc.level.dimension();
         if (!dim.equals(lastDimension)) {
-            CHUNK_PIXELS.clear();
+            clear();
             lastDimension = dim;
         }
 
@@ -51,23 +57,45 @@ public final class WorldMapCache {
 
         int playerChunkX = mc.player.getBlockX() >> 4;
         int playerChunkZ = mc.player.getBlockZ() >> 4;
-
         int scanned = 0;
-        for (int dx = -SCAN_RADIUS_CHUNKS; dx <= SCAN_RADIUS_CHUNKS && scanned < 4; dx++) {
-            for (int dz = -SCAN_RADIUS_CHUNKS; dz <= SCAN_RADIUS_CHUNKS && scanned < 4; dz++) {
-                int cx = playerChunkX + dx;
-                int cz = playerChunkZ + dz;
-                long key = chunkKey(cx, cz);
 
-                if (CHUNK_PIXELS.containsKey(key) && (dx != 0 || dz != 0)) {
-                    continue;
-                }
+        // 1. Prioridade: descobrir chunks ainda nao escaneados em espiral
+        for (int r = 0; r <= SCAN_RADIUS_CHUNKS && scanned < MAX_CHUNKS_PER_CYCLE; r++) {
+            for (int dx = -r; dx <= r && scanned < MAX_CHUNKS_PER_CYCLE; dx++) {
+                for (int dz = -r; dz <= r && scanned < MAX_CHUNKS_PER_CYCLE; dz++) {
+                    if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
+                    int cx = playerChunkX + dx;
+                    int cz = playerChunkZ + dz;
+                    long key = chunkKey(cx, cz);
+                    if (CHUNK_PIXELS.containsKey(key)) continue;
 
-                if (mc.level.hasChunk(cx, cz)) {
-                    LevelChunk chunk = mc.level.getChunk(cx, cz);
-                    CHUNK_PIXELS.put(key, sampleChunk(mc.level, chunk, cx, cz));
-                    scanned++;
+                    if (mc.level.hasChunk(cx, cz)) {
+                        LevelChunk chunk = mc.level.getChunk(cx, cz);
+                        CHUNK_PIXELS.put(key, sampleChunk(mc.level, chunk, cx, cz));
+                        scanned++;
+                    }
                 }
+            }
+        }
+
+        // 2. Rodizio continuo em todo o raio visivel para substituir terreno antigo pelo reino/construcoes
+        int side = SCAN_RADIUS_CHUNKS * 2 + 1;
+        int total = side * side;
+        int attempts = 0;
+        while (scanned < MAX_CHUNKS_PER_CYCLE && attempts < total) {
+            int idx = refreshCursor % total;
+            refreshCursor = (refreshCursor + 1) % total;
+            attempts++;
+
+            int dx = (idx % side) - SCAN_RADIUS_CHUNKS;
+            int dz = (idx / side) - SCAN_RADIUS_CHUNKS;
+            int cx = playerChunkX + dx;
+            int cz = playerChunkZ + dz;
+
+            if (mc.level.hasChunk(cx, cz)) {
+                LevelChunk chunk = mc.level.getChunk(cx, cz);
+                CHUNK_PIXELS.put(chunkKey(cx, cz), sampleChunk(mc.level, chunk, cx, cz));
+                scanned++;
             }
         }
     }
@@ -82,7 +110,8 @@ public final class WorldMapCache {
             for (int lx = 0; lx < 16; lx++) {
                 int worldX = baseX + lx;
                 int worldZ = baseZ + lz;
-                int y = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
+                int surfaceY = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz);
+                int y = surfaceY;
 
                 pos.set(worldX, y, worldZ);
                 BlockState state = chunk.getBlockState(pos);
@@ -95,19 +124,23 @@ public final class WorldMapCache {
                 MapColor mapColor = state.getMapColor(level, pos);
                 int rgb = mapColor.col;
 
-                // Sombreamento de relevo (compara altura com o bloco ao norte)
-                int northY = (lz > 0)
-                        ? chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz - 1)
-                        : y;
+                int northY = (lz > 0) ? chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz - 1) : surfaceY;
+                int westY = (lx > 0) ? chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx - 1, lz) : surfaceY;
+
                 float shade = 1.0f;
-                if (y > northY) shade = 1.15f;
-                else if (y < northY) shade = 0.85f;
+                int diff = (surfaceY - northY) + (surfaceY - westY);
+                if (diff > 0) shade = Math.min(1.18f, 1.0f + diff * 0.05f);
+                else if (diff < 0) shade = Math.max(0.80f, 1.0f + diff * 0.05f);
 
-                int r = Math.min(255, (int) (((rgb >> 16) & 0xFF) * shade));
-                int g = Math.min(255, (int) (((rgb >> 8) & 0xFF) * shade));
-                int b = Math.min(255, (int) ((rgb & 0xFF) * shade));
+                if (mapColor == MapColor.WATER) {
+                    shade *= 0.92f;
+                }
 
-                pixels[lz * 16 + lx] = 0xFF000000 | (r << 16) | (g << 8) | b;
+                int r = Math.min(255, Math.max(0, (int) (((rgb >> 16) & 0xFF) * shade)));
+                int g = Math.min(255, Math.max(0, (int) (((rgb >> 8) & 0xFF) * shade)));
+                int b = Math.min(255, Math.max(0, (int) ((rgb & 0xFF) * shade)));
+
+                pixels[(lz << 4) | lx] = 0xFF000000 | (r << 16) | (g << 8) | b;
             }
         }
         return pixels;

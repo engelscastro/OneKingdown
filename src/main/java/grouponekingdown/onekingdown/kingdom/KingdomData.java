@@ -18,6 +18,7 @@ public class KingdomData {
         public int maxPlayers;
         public String roomCode = "";
         public boolean configured = false;
+        public boolean mapOpen = true;
         public List<Integer> slotThemes = new ArrayList<>();
         public List<Integer> slotBanners = new ArrayList<>();
         public List<Kingdom> kingdoms = new ArrayList<>();

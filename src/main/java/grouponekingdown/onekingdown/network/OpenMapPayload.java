@@ -15,7 +15,8 @@ public record OpenMapPayload(
         int farmX, int farmZ,
         boolean hasInvasion,
         String invasionName,
-        int citadelX, int citadelZ
+        int citadelX, int citadelZ,
+        boolean mapOpen
 ) implements CustomPacketPayload {
 
     public static final Type<OpenMapPayload> TYPE = new Type<>(
@@ -38,6 +39,7 @@ public record OpenMapPayload(
         buf.writeUtf(p.invasionName);
         buf.writeInt(p.citadelX);
         buf.writeInt(p.citadelZ);
+        buf.writeBoolean(p.mapOpen);
     }
 
     private static OpenMapPayload read(RegistryFriendlyByteBuf buf) {
@@ -48,7 +50,8 @@ public record OpenMapPayload(
                 buf.readInt(), buf.readInt(),
                 buf.readBoolean(),
                 buf.readUtf(),
-                buf.readInt(), buf.readInt()
+                buf.readInt(), buf.readInt(),
+                buf.readBoolean()
         );
     }
 

@@ -12,7 +12,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 public record ConfirmRoomSetupPayload(
         int maxPlayers,
         int[] themeOrdinals,
-        int[] bannerOrdinals
+        int[] bannerOrdinals,
+        boolean mapOpen
 ) implements CustomPacketPayload {
 
     public static final Type<ConfirmRoomSetupPayload> TYPE =
@@ -24,11 +25,13 @@ public record ConfirmRoomSetupPayload(
                         buf.writeInt(p.maxPlayers);
                         buf.writeVarIntArray(p.themeOrdinals);
                         buf.writeVarIntArray(p.bannerOrdinals);
+                        buf.writeBoolean(p.mapOpen);
                     },
                     buf -> new ConfirmRoomSetupPayload(
                             buf.readInt(),
                             buf.readVarIntArray(),
-                            buf.readVarIntArray()
+                            buf.readVarIntArray(),
+                            buf.readBoolean()
                     )
             );
 
@@ -44,7 +47,8 @@ public record ConfirmRoomSetupPayload(
                         player,
                         payload.maxPlayers(),
                         payload.themeOrdinals(),
-                        payload.bannerOrdinals()
+                        payload.bannerOrdinals(),
+                        payload.mapOpen()
                 );
             }
         });

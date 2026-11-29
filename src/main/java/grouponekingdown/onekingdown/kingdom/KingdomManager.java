@@ -122,13 +122,14 @@ public class KingdomManager {
         PacketDistributor.sendToPlayer(player, new OpenRoomSetupPayload(codeToSend, alreadyConfigured, room.maxPlayers));
     }
 
-    public static void applyRoomSetup(ServerPlayer host, int maxPlayers, int[] themeOrdinals, int[] bannerOrdinals) {
+    public static void applyRoomSetup(ServerPlayer host, int maxPlayers, int[] themeOrdinals, int[] bannerOrdinals, boolean mapOpen) {
         KingdomManager manager = get();
         if (manager == null) return;
 
         int clampedMax = Math.max(1, Math.min(5, maxPlayers));
         KingdomData.Room room = manager.getOrCreatePrimaryRoom();
         room.maxPlayers = clampedMax;
+        room.mapOpen = mapOpen;
         room.slotThemes.clear();
         room.slotBanners.clear();
         for (int i = 0; i < clampedMax; i++) {
@@ -153,7 +154,20 @@ public class KingdomManager {
         host.sendSystemMessage(Component.literal(
                 "§7Seu reino: §f" + kingdom.getTheme().displayName
                         + " §7| Bandeira: §f" + kingdom.getBannerColor().displayName
+                        + " §7| Mapa: §f" + (room.mapOpen ? "Aberto" : "Fechado")
         ));
+    }
+
+    public boolean isMapOpenForPlayer(UUID playerId) {
+        String id = playerId.toString();
+        for (KingdomData.Room room : state.rooms) {
+            for (KingdomData.Kingdom k : room.kingdoms) {
+                if (k.ownerUuid.equals(id)) {
+                    return room.mapOpen;
+                }
+            }
+        }
+        return true;
     }
 
     public static void joinRoomWithCode(ServerPlayer guest, String enteredCode) {
