@@ -3,18 +3,25 @@ package grouponekingdown.onekingdown.kingdom;
 import com.mojang.logging.LogUtils;
 import grouponekingdown.onekingdown.Onekingdown;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
 import net.minecraft.core.Vec3i;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
@@ -27,6 +34,7 @@ import java.util.Optional;
 
 public class CastleStructureBuilder {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static final int FAST_BLOCK_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
     public static void buildOrUpgradeCastle(ServerLevel level, KingdomData.Kingdom kingdom) {
         int tier = kingdom.currentTier;
@@ -269,30 +277,48 @@ public class CastleStructureBuilder {
         int minZ = kingdom.getMinZ();
         int maxZ = kingdom.getMaxZ();
         int baseY = kingdom.centerY;
+        int minFillY = Math.max(level.getMinY(), baseY - 18);
 
         BlockState subSurface = theme.subSurfaceBlock.defaultBlockState();
         BlockState borderState = theme.borderBlock.defaultBlockState();
         BlockState surfaceState = theme.surfaceBlock.defaultBlockState();
         BlockState airState = Blocks.AIR.defaultBlockState();
 
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
-                // Limpa de cima para baixo ate o topo real do terreno (evita montanhas flutuantes e drops)
+                // 1. Limpa de cima para baixo ate o topo real do terreno
                 int worldTopY = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
                 int clearTopY = Math.max(baseY + 26, worldTopY + 2);
                 for (int y = clearTopY; y >= baseY + 1; y--) {
-                    BlockPos airPos = new BlockPos(x, y, z);
-                    if (!level.getBlockState(airPos).isAir()) {
-                        level.setBlock(airPos, airState, Block.UPDATE_CLIENTS);
+                    pos.set(x, y, z);
+                    if (!level.getBlockState(pos).isAir()) {
+                        level.setBlock(pos, airState, FAST_BLOCK_FLAGS);
                     }
                 }
 
-                for (int y = baseY - 3; y < baseY; y++) {
-                    level.setBlock(new BlockPos(x, y, z), subSurface, Block.UPDATE_CLIENTS);
-                }
-
+                // 2. Superficie e borda do reino
                 boolean isBorder = (x == minX || x == maxX || z == minZ || z == maxZ);
-                level.setBlock(new BlockPos(x, baseY, z), isBorder ? borderState : surfaceState, Block.UPDATE_CLIENTS);
+                pos.set(x, baseY, z);
+                level.setBlock(pos, isBorder ? borderState : surfaceState, FAST_BLOCK_FLAGS);
+
+                // 3. Fundacao: 3 camadas fixas + preenchimento limitado ate o chao solido
+                for (int y = baseY - 1; y >= minFillY; y--) {
+                    pos.set(x, y, z);
+                    if (y >= baseY - 3) {
+                        level.setBlock(pos, subSurface, FAST_BLOCK_FLAGS);
+                    } else {
+                        BlockState existing = level.getBlockState(pos);
+                        boolean needsFill = existing.isAir()
+                                || !existing.getFluidState().isEmpty()
+                                || existing.canBeReplaced();
+                        if (!needsFill) {
+                            break; // Encostou em terreno solido natural
+                        }
+                        level.setBlock(pos, subSurface, FAST_BLOCK_FLAGS);
+                    }
+                }
             }
         }
 
@@ -492,6 +518,200 @@ public class CastleStructureBuilder {
         for (int i = 0; i < container.getContainerSize() && !remaining.isEmpty(); i++) {
             if (container.getItem(i).isEmpty()) {
                 container.setItem(i, remaining.remove(0));
+            }
+        }
+    }
+
+    public static void applyKingdomBiome(ServerLevel level, KingdomData.Kingdom kingdom) {
+        KingdomTheme theme = kingdom.getTheme();
+        String biomePath = switch (theme) {
+            case DESERT -> "desert";
+            case ICE -> "snowy_plains";
+            case TAIGA -> "taiga";
+            case VOLCANIC -> "basalt_deltas";
+            default -> "plains";
+        };
+
+        ResourceKey<Biome> biomeKey = ResourceKey.create(
+                Registries.BIOME,
+                Identifier.fromNamespaceAndPath("minecraft", biomePath)
+        );
+
+        Optional<Holder.Reference<Biome>> biomeOpt = level.registryAccess()
+                .lookupOrThrow(Registries.BIOME)
+                .get(biomeKey);
+        if (biomeOpt.isEmpty()) return;
+
+        Holder<Biome> targetBiome = biomeOpt.get();
+
+        // Raio otimizado alem das muralhas para borda natural sem travar a geracao
+        int extraRadius = 20;
+        int halfSize = kingdom.sideSize / 2;
+        int maxDist = halfSize + extraRadius;
+
+        int minX = kingdom.centerX - maxDist;
+        int maxX = kingdom.centerX + maxDist;
+        int minZ = kingdom.centerZ - maxDist;
+        int maxZ = kingdom.centerZ + maxDist;
+
+        int minChunkX = minX >> 4;
+        int maxChunkX = maxX >> 4;
+        int minChunkZ = minZ >> 4;
+        int maxChunkZ = maxZ >> 4;
+
+        List<ChunkAccess> updatedChunks = new ArrayList<>();
+
+        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                LevelChunk chunk = level.getChunk(cx, cz);
+                chunk.fillBiomesFromNoise((qx, qy, qz) -> {
+                    int bx = QuartPos.toBlock(qx);
+                    int bz = QuartPos.toBlock(qz);
+                    double dist = Math.hypot(bx - kingdom.centerX, bz - kingdom.centerZ);
+                    if (kingdom.contains(new BlockPos(bx, kingdom.centerY, bz)) || dist <= maxDist) {
+                        return targetBiome;
+                    }
+                    return chunk.getNoiseBiome(qx, qy, qz);
+                });
+
+                chunk.markUnsaved();
+                updatedChunks.add(chunk);
+            }
+        }
+
+        if (!updatedChunks.isEmpty()) {
+            level.getChunkSource().chunkMap.resendBiomesForChunks(updatedChunks);
+        }
+
+        // Transforma tambem os blocos da superficie ao redor do reino para combinar com o bioma
+        blendSurroundingTerrain(level, kingdom, theme, extraRadius);
+    }
+
+    private static void blendSurroundingTerrain(ServerLevel level, KingdomData.Kingdom kingdom, KingdomTheme theme, int extraRadius) {
+        int halfSize = kingdom.sideSize / 2;
+        int outerRadius = halfSize + extraRadius;
+        int minX = kingdom.centerX - outerRadius;
+        int maxX = kingdom.centerX + outerRadius;
+        int minZ = kingdom.centerZ - outerRadius;
+        int maxZ = kingdom.centerZ + outerRadius;
+
+        BlockState surface = theme.surfaceBlock.defaultBlockState();
+        BlockState subSurface = theme.subSurfaceBlock.defaultBlockState();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                pos.set(x, kingdom.centerY, z);
+                // Nao mexe no interior do reino (ja foi preparado pelo prepareTerritoryPlatform)
+                if (kingdom.contains(pos)) continue;
+
+                // Borda organica (ruido deterministico para nao ficar um circulo perfeito artificial)
+                double dx = x - kingdom.centerX;
+                double dz = z - kingdom.centerZ;
+                double dist = Math.hypot(dx, dz);
+                int jitter = ((x * 73856093 ^ z * 19349663) & 15) - 7;
+                if (dist > outerRadius + jitter) continue;
+
+                int topY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
+                if (topY <= level.getMinY() + 1) continue;
+
+                pos.set(x, topY, z);
+                BlockState current = level.getBlockState(pos);
+
+                // Se for agua no tema Gelo, congela a superficie
+                if (!level.getFluidState(pos).isEmpty()) {
+                    if (theme == KingdomTheme.ICE) {
+                        level.setBlock(pos, Blocks.ICE.defaultBlockState(), FAST_BLOCK_FLAGS);
+                    }
+                    continue;
+                }
+
+                // Nao sobrescreve estradas de barro ja construidas
+                if (current.is(Blocks.MUD) || current.is(Blocks.PACKED_MUD)) {
+                    continue;
+                }
+
+                // Troca blocos naturais de superficie pelo bloco do bioma do reino
+                if (isNaturalTerrainBlock(current)) {
+                    level.setBlock(pos, surface, FAST_BLOCK_FLAGS);
+                    pos.set(x, topY - 1, z);
+                    if (isNaturalTerrainBlock(level.getBlockState(pos))) {
+                        level.setBlock(pos, subSurface, FAST_BLOCK_FLAGS);
+                    }
+
+                    // Camada de neve fina em cima no tema Gelo
+                    if (theme == KingdomTheme.ICE) {
+                        pos.set(x, topY + 1, z);
+                        if (level.getBlockState(pos).isAir()) {
+                            level.setBlock(pos, Blocks.SNOW.defaultBlockState(), FAST_BLOCK_FLAGS);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static boolean isNaturalTerrainBlock(BlockState state) {
+        return state.is(Blocks.GRASS_BLOCK)
+                || state.is(Blocks.DIRT)
+                || state.is(Blocks.COARSE_DIRT)
+                || state.is(Blocks.PODZOL)
+                || state.is(Blocks.SAND)
+                || state.is(Blocks.RED_SAND)
+                || state.is(Blocks.SANDSTONE)
+                || state.is(Blocks.SNOW_BLOCK)
+                || state.is(Blocks.STONE)
+                || state.is(Blocks.GRAVEL)
+                || state.is(Blocks.MYCELIUM)
+                || state.is(Blocks.TERRACOTTA);
+    }
+
+    public static void buildDirtRoadBetween(ServerLevel level, KingdomData.Kingdom from, KingdomData.Kingdom to) {
+        int x0 = from.centerX;
+        int z0 = from.centerZ;
+        int x1 = to.centerX;
+        int z1 = to.centerZ;
+
+        int dx = x1 - x0;
+        int dz = z1 - z0;
+        int steps = Math.max(Math.abs(dx), Math.abs(dz));
+        if (steps <= 0) return;
+
+        int halfWidth = 2; // 5 blocos de largura
+        boolean horizontal = Math.abs(dx) >= Math.abs(dz);
+        BlockState mudBlock = Blocks.MUD.defaultBlockState();
+        BlockState mudBase = Blocks.PACKED_MUD.defaultBlockState();
+
+        for (int i = 0; i <= steps; i++) {
+            int cx = x0 + Math.round((float) dx * i / steps);
+            int cz = z0 + Math.round((float) dz * i / steps);
+
+            BlockPos check = new BlockPos(cx, from.centerY, cz);
+            if (from.contains(check) || to.contains(check)) {
+                continue;
+            }
+
+            level.getChunk(cx >> 4, cz >> 4);
+
+            for (int w = -halfWidth; w <= halfWidth; w++) {
+                int rx = horizontal ? cx : cx + w;
+                int rz = horizontal ? cz + w : cz;
+
+                int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, rx, rz);
+                BlockPos roadPos = new BlockPos(rx, surfaceY - 1, rz);
+
+                // Se passar por agua ou vazio, cria base de barro compacto embaixo e barro em cima
+                if (!level.getFluidState(roadPos).isEmpty() || level.getBlockState(roadPos.below()).isAir()) {
+                    level.setBlock(roadPos.below(), mudBase, FAST_BLOCK_FLAGS);
+                }
+                level.setBlock(roadPos, mudBlock, FAST_BLOCK_FLAGS);
+
+                for (int clearY = 1; clearY <= 4; clearY++) {
+                    BlockPos above = roadPos.above(clearY);
+                    if (!level.getBlockState(above).isAir()) {
+                        level.setBlock(above, Blocks.AIR.defaultBlockState(), FAST_BLOCK_FLAGS);
+                    }
+                }
             }
         }
     }

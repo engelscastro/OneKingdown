@@ -13,6 +13,8 @@ import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
 public class RoomSetupScreen extends Screen {
     private static final int MAX_SLOTS = 5;
+    private static final int[] MAP_SIZE_VALUES = {300, 600, 1000};
+    private static final String[] MAP_SIZE_LABELS = {"Pequeno (300)", "Medio (600)", "Grande (1000)"};
 
     private final String roomCode;
     private final boolean roomAlreadyConfigured;
@@ -20,14 +22,20 @@ public class RoomSetupScreen extends Screen {
 
     private int selectedPlayers;
     private boolean mapOpen = true;
+    private int mapSizeIndex = 0; // 0 = Pequeno (300), 1 = Medio (600), 2 = Grande (1000)
     private final KingdomTheme[] slotThemes = new KingdomTheme[MAX_SLOTS];
     private final KingdomTheme.BannerColor[] slotBanners = new KingdomTheme.BannerColor[MAX_SLOTS];
+    private final boolean[] slotIsNpc = new boolean[MAX_SLOTS];
+
+    // Rolagem vertical (ativada apenas se a tela for pequena demais)
+    private int scrollOffset = 0;
+    private int visibleRows = MAX_SLOTS;
 
     private EditBox codeInput;
     private String typedCodeDraft = "";
     private String feedbackMessage = "";
 
-    // Metricas responsivas recalculadas a cada resize/init
+    // Metricas responsivas
     private int panelW;
     private int panelH;
     private int left;
@@ -40,8 +48,13 @@ public class RoomSetupScreen extends Screen {
     private int rowH;
     private int rowStep;
     private int rowsStartY;
+    private int listAreaH;
+    private int scrollBarX;
+    private int scrollBarW;
     private int swatchW;
     private int labelW;
+    private int roleBtnX;
+    private int roleBtnW;
     private int terrainBtnX;
     private int terrainBtnW;
     private int bannerBtnX;
@@ -74,63 +87,70 @@ public class RoomSetupScreen extends Screen {
         for (int i = 0; i < MAX_SLOTS; i++) {
             slotThemes[i] = defaults[i];
             slotBanners[i] = defaultColors[i];
+            slotIsNpc[i] = (i > 0);
         }
     }
 
     private void computeLayout() {
-        int marginX = 12;
-        int marginY = 10;
+        int marginX = 10;
+        int marginY = 6;
 
-        this.panelW = Math.min(360, Math.max(220, this.width - (marginX * 2)));
-        this.compactMode = this.panelW < 300;
-        this.padding = this.compactMode ? 8 : 14;
+        this.panelW = Math.min(400, Math.max(250, this.width - (marginX * 2)));
+        this.compactMode = this.panelW < 340;
+        this.padding = this.compactMode ? 8 : 12;
         this.left = (this.width - this.panelW) / 2;
         this.innerLeft = this.left + this.padding;
         this.innerRight = this.left + this.panelW - this.padding;
         this.innerW = this.innerRight - this.innerLeft;
-        this.tabsOffsetY = this.roomAlreadyConfigured ? 0 : 24;
+        this.tabsOffsetY = this.roomAlreadyConfigured ? 0 : 20;
 
         if (this.joinTabActive) {
-            int desiredH = 144 + this.tabsOffsetY;
-            this.panelH = Math.min(desiredH, Math.max(126, this.height - (marginY * 2)));
+            int desiredH = 136 + this.tabsOffsetY;
+            this.panelH = Math.min(desiredH, Math.max(120, this.height - (marginY * 2)));
             this.topY = Math.max(marginY, (this.height - this.panelH) / 2);
             return;
         }
 
         int availH = this.height - (marginY * 2);
-        int headerH = 94 + this.tabsOffsetY;
-        int footerH = 44;
-        int idealRowH = 20;
-        int idealGap = 4;
-        int neededH = headerH + (selectedPlayers * (idealRowH + idealGap)) + footerH;
+        int headerH = 78 + this.tabsOffsetY;
+        int footerH = 36;
+        this.rowH = 18;
+        this.rowStep = 20;
 
-        if (neededH <= availH) {
-            this.rowH = idealRowH;
-            this.rowStep = idealRowH + idealGap;
-            this.panelH = neededH;
-        } else {
-            int maxRowsSpace = Math.max(selectedPlayers * 16, availH - headerH - footerH);
-            this.rowStep = Math.max(16, maxRowsSpace / Math.max(1, selectedPlayers));
-            this.rowH = Math.max(14, this.rowStep - 2);
-            this.panelH = Math.min(availH, headerH + (selectedPlayers * this.rowStep) + footerH);
-        }
+        // Mostra todas as linhas que couberem na tela; so ativa rolagem se realmente faltar altura
+        int maxRowsByScreen = Math.max(1, (availH - headerH - footerH) / this.rowStep);
+        this.visibleRows = Math.min(selectedPlayers, maxRowsByScreen);
 
+        int maxScroll = Math.max(0, selectedPlayers - this.visibleRows);
+        if (this.scrollOffset > maxScroll) this.scrollOffset = maxScroll;
+        if (this.scrollOffset < 0) this.scrollOffset = 0;
+
+        this.listAreaH = this.visibleRows * this.rowStep;
+        this.panelH = Math.min(availH, headerH + this.listAreaH + footerH);
         this.topY = Math.max(marginY, (this.height - this.panelH) / 2);
         this.rowsStartY = this.topY + headerH;
 
+        boolean needsScroll = selectedPlayers > this.visibleRows;
+        this.scrollBarW = needsScroll ? 14 : 0;
+        this.scrollBarX = this.innerRight - this.scrollBarW;
+        int contentRight = needsScroll ? (this.scrollBarX - 4) : this.innerRight;
+        int contentW = contentRight - this.innerLeft;
+
         int gap = 4;
-        this.labelW = this.compactMode ? 22 : 48;
-        this.swatchW = 12;
-        int usableForButtons = Math.max(100, this.innerW - this.labelW - this.swatchW - (gap * 3));
+        this.labelW = this.compactMode ? 18 : 36;
+        this.roleBtnW = this.compactMode ? 40 : 48;
+        this.swatchW = 10;
+        int usableForButtons = Math.max(84, contentW - this.labelW - this.roleBtnW - this.swatchW - (gap * 4));
 
         this.terrainBtnW = (int) Math.round(usableForButtons * 0.56);
         this.bannerBtnW = usableForButtons - this.terrainBtnW;
 
-        this.terrainBtnX = this.innerLeft + this.labelW + gap;
+        this.roleBtnX = this.innerLeft + this.labelW + gap;
+        this.terrainBtnX = this.roleBtnX + this.roleBtnW + gap;
         this.bannerBtnX = this.terrainBtnX + this.terrainBtnW + gap;
         this.swatchX = this.bannerBtnX + this.bannerBtnW + gap;
 
-        this.countControlsX = this.innerRight - 72;
+        this.countControlsX = this.innerRight - 68;
     }
 
     @Override
@@ -143,11 +163,10 @@ public class RoomSetupScreen extends Screen {
 
         int centerX = this.width / 2;
 
-        // Abas no topo (quando a sala ainda nao foi configurada)
         if (!this.roomAlreadyConfigured) {
             int tabGap = 6;
             int tabW = (this.innerW - tabGap) / 2;
-            int tabY = this.topY + 22;
+            int tabY = this.topY + 18;
 
             Button hostTabBtn = Button.builder(
                     Component.literal(this.compactMode ? "Criar Sala" : "Criar / Configurar Sala"),
@@ -156,7 +175,7 @@ public class RoomSetupScreen extends Screen {
                         this.feedbackMessage = "";
                         this.init();
                     }
-            ).bounds(this.innerLeft, tabY, tabW, 18).build();
+            ).bounds(this.innerLeft, tabY, tabW, 16).build();
             hostTabBtn.active = this.joinTabActive;
             this.addRenderableWidget(hostTabBtn);
 
@@ -167,15 +186,15 @@ public class RoomSetupScreen extends Screen {
                         this.feedbackMessage = "";
                         this.init();
                     }
-            ).bounds(this.innerLeft + tabW + tabGap, tabY, tabW, 18).build();
+            ).bounds(this.innerLeft + tabW + tabGap, tabY, tabW, 16).build();
             joinTabBtn.active = !this.joinTabActive;
             this.addRenderableWidget(joinTabBtn);
         }
 
         if (this.joinTabActive) {
             int inputW = Math.min(200, this.innerW - 12);
-            int inputY = this.topY + 50 + this.tabsOffsetY;
-            this.codeInput = new EditBox(this.font, centerX - (inputW / 2), inputY, inputW, 20, Component.literal("Codigo da Sala"));
+            int inputY = this.topY + 46 + this.tabsOffsetY;
+            this.codeInput = new EditBox(this.font, centerX - (inputW / 2), inputY, inputW, 18, Component.literal("Codigo da Sala"));
             this.codeInput.setMaxLength(16);
             this.codeInput.setValue(this.typedCodeDraft);
             this.addRenderableWidget(this.codeInput);
@@ -189,53 +208,78 @@ public class RoomSetupScreen extends Screen {
                 }
                 ClientPacketDistributor.sendToServer(new JoinRoomCodePayload(typed));
                 this.onClose();
-            }).bounds(centerX - (btnW / 2), inputY + 28, btnW, 20).build());
+            }).bounds(centerX - (btnW / 2), inputY + 26, btnW, 18).build());
             return;
         }
 
-        int codeRowY = this.topY + 22 + this.tabsOffsetY;
-        int playersRowY = this.topY + 46 + this.tabsOffsetY;
-        int mapRowY = this.topY + 70 + this.tabsOffsetY;
+        int codeRowY = this.topY + 18 + this.tabsOffsetY;
+        int playersRowY = this.topY + 38 + this.tabsOffsetY;
+        int optionsRowY = this.topY + 58 + this.tabsOffsetY;
 
-        // Botao Copiar Codigo ancorado a direita
-        int copyBtnW = this.compactMode ? 64 : 92;
+        int copyBtnW = this.compactMode ? 60 : 88;
         this.addRenderableWidget(Button.builder(
                 Component.literal(this.compactMode ? "Copiar" : "Copiar Codigo"),
                 btn -> {
                     Minecraft.getInstance().keyboardHandler.setClipboard(this.roomCode);
                     this.feedbackMessage = "Codigo copiado: " + this.roomCode;
                 }
-        ).bounds(this.innerRight - copyBtnW, codeRowY, copyBtnW, 18).build());
+        ).bounds(this.innerRight - copyBtnW, codeRowY, copyBtnW, 16).build());
 
-        // Seletor de quantidade de jogadores (1 a 5)
         this.addRenderableWidget(Button.builder(Component.literal("-"), btn -> {
             if (selectedPlayers > 1) {
                 selectedPlayers--;
                 this.init();
             }
-        }).bounds(this.countControlsX, playersRowY, 20, 18).build());
+        }).bounds(this.countControlsX, playersRowY, 18, 16).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("+"), btn -> {
             if (selectedPlayers < MAX_SLOTS) {
                 selectedPlayers++;
                 this.init();
             }
-        }).bounds(this.countControlsX + 52, playersRowY, 20, 18).build());
+        }).bounds(this.countControlsX + 50, playersRowY, 18, 16).build());
 
-        // Botao Mapa: Aberto / Fechado
-        int mapBtnW = this.compactMode ? 88 : 112;
+        // Opcoes lado a lado: Mapa Aberto/Fechado + Tamanho do Mapa
+        int optGap = 6;
+        int halfOptW = (this.innerW - optGap) / 2;
+
         this.addRenderableWidget(Button.builder(
                 Component.literal(mapOpen ? "Mapa: Aberto" : "Mapa: Fechado"),
                 btn -> {
                     mapOpen = !mapOpen;
                     btn.setMessage(Component.literal(mapOpen ? "Mapa: Aberto" : "Mapa: Fechado"));
                 }
-        ).bounds(this.innerRight - mapBtnW, mapRowY, mapBtnW, 18).build());
+        ).bounds(this.innerLeft, optionsRowY, halfOptW, 16).build());
 
-        // Linhas responsivas para cada jogador ativo
-        for (int i = 0; i < selectedPlayers; i++) {
-            final int slotIdx = i;
-            int rowY = this.rowsStartY + (i * this.rowStep);
+        this.addRenderableWidget(Button.builder(
+                Component.literal("Tam: " + MAP_SIZE_LABELS[mapSizeIndex]),
+                btn -> {
+                    mapSizeIndex = (mapSizeIndex + 1) % MAP_SIZE_VALUES.length;
+                    btn.setMessage(Component.literal("Tam: " + MAP_SIZE_LABELS[mapSizeIndex]));
+                }
+        ).bounds(this.innerLeft + halfOptW + optGap, optionsRowY, this.innerW - halfOptW - optGap, 16).build());
+
+        // Linhas dos reinos
+        for (int v = 0; v < this.visibleRows; v++) {
+            final int slotIdx = this.scrollOffset + v;
+            if (slotIdx >= selectedPlayers) break;
+
+            int rowY = this.rowsStartY + (v * this.rowStep);
+
+            if (slotIdx == 0) {
+                Button hostBtn = Button.builder(Component.literal("Host"), btn -> {})
+                        .bounds(this.roleBtnX, rowY, this.roleBtnW, this.rowH).build();
+                hostBtn.active = false;
+                this.addRenderableWidget(hostBtn);
+            } else {
+                this.addRenderableWidget(Button.builder(
+                        Component.literal(slotIsNpc[slotIdx] ? "NPC" : "Player"),
+                        btn -> {
+                            slotIsNpc[slotIdx] = !slotIsNpc[slotIdx];
+                            btn.setMessage(Component.literal(slotIsNpc[slotIdx] ? "NPC" : "Player"));
+                        }
+                ).bounds(this.roleBtnX, rowY, this.roleBtnW, this.rowH).build());
+            }
 
             String terrainLabel = (this.compactMode ? "" : "Terreno: ") + slotThemes[slotIdx].displayName;
             this.addRenderableWidget(Button.builder(
@@ -258,19 +302,64 @@ public class RoomSetupScreen extends Screen {
             ).bounds(this.bannerBtnX, rowY, this.bannerBtnW, this.rowH).build());
         }
 
-        // Botao Iniciar Partida centralizado e proporcional
+        // Botoes de rolagem so aparecem se realmente faltar altura na tela
+        int maxScroll = Math.max(0, selectedPlayers - this.visibleRows);
+        if (maxScroll > 0) {
+            Button upBtn = Button.builder(Component.literal("^"), btn -> {
+                if (this.scrollOffset > 0) {
+                    this.scrollOffset--;
+                    this.init();
+                }
+            }).bounds(this.scrollBarX, this.rowsStartY, this.scrollBarW, 14).build();
+            upBtn.active = this.scrollOffset > 0;
+            this.addRenderableWidget(upBtn);
+
+            Button downBtn = Button.builder(Component.literal("v"), btn -> {
+                if (this.scrollOffset < maxScroll) {
+                    this.scrollOffset++;
+                    this.init();
+                }
+            }).bounds(this.scrollBarX, this.rowsStartY + this.listAreaH - 16, this.scrollBarW, 14).build();
+            downBtn.active = this.scrollOffset < maxScroll;
+            this.addRenderableWidget(downBtn);
+        }
+
         int startBtnW = Math.min(210, this.innerW);
-        int startBtnY = this.rowsStartY + (selectedPlayers * this.rowStep) + 6;
+        int startBtnY = this.rowsStartY + this.listAreaH + 5;
         this.addRenderableWidget(Button.builder(Component.literal("Iniciar Jogo e Gerar Reinos"), btn -> {
             int[] themes = new int[selectedPlayers];
             int[] banners = new int[selectedPlayers];
+            boolean[] npcs = new boolean[selectedPlayers];
             for (int i = 0; i < selectedPlayers; i++) {
                 themes[i] = slotThemes[i].ordinal();
                 banners[i] = slotBanners[i].ordinal();
+                npcs[i] = (i > 0) && slotIsNpc[i];
             }
-            ClientPacketDistributor.sendToServer(new ConfirmRoomSetupPayload(selectedPlayers, themes, banners, mapOpen));
+            int spacing = MAP_SIZE_VALUES[mapSizeIndex];
+            ClientPacketDistributor.sendToServer(
+                    new ConfirmRoomSetupPayload(selectedPlayers, themes, banners, npcs, mapOpen, spacing)
+            );
             this.onClose();
-        }).bounds(centerX - (startBtnW / 2), startBtnY, startBtnW, 20).build());
+        }).bounds(centerX - (startBtnW / 2), startBtnY, startBtnW, 18).build());
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (!this.joinTabActive) {
+            int maxScroll = Math.max(0, selectedPlayers - this.visibleRows);
+            if (maxScroll > 0) {
+                if (scrollY < 0 && this.scrollOffset < maxScroll) {
+                    this.scrollOffset++;
+                    this.init();
+                    return true;
+                } else if (scrollY > 0 && this.scrollOffset > 0) {
+                    this.scrollOffset--;
+                    this.init();
+                    return true;
+                }
+            }
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
     @Override
@@ -278,50 +367,73 @@ public class RoomSetupScreen extends Screen {
         return false;
     }
 
+    private void drawScaledText(GuiGraphicsExtractor gui, String text, int x, int y, int color, float scale) {
+        gui.pose().pushMatrix();
+        gui.pose().translate(x, y);
+        gui.pose().scale(scale, scale);
+        gui.text(this.font, text, 0, 0, color);
+        gui.pose().popMatrix();
+    }
+
     @Override
     public void extractRenderState(GuiGraphicsExtractor gui, int mouseX, int mouseY, float partialTick) {
         this.computeLayout();
         int centerX = this.width / 2;
+        float textScale = this.compactMode ? 0.78f : 0.85f;
 
-        // Fundo escurecido + painel central responsivo
         gui.fill(0, 0, this.width, this.height, 0xCC0D0D12);
         gui.fill(this.left, this.topY, this.left + this.panelW, this.topY + this.panelH, 0xEE1B1E26);
         gui.outline(this.left, this.topY, this.left + this.panelW, this.topY + this.panelH, 0xFFD4AF37);
 
         if (this.joinTabActive) {
             String title = this.compactMode ? "OneKingdown - Entrar" : "OneKingdown - Entrar na Sala";
-            gui.centeredText(this.font, title, centerX, this.topY + 8, 0xFFFFD700);
+            gui.centeredText(this.font, title, centerX, this.topY + 6, 0xFFFFD700);
             String prompt = this.compactMode ? "Digite o codigo da sala:" : "Digite o codigo fornecido pelo dono da sala:";
-            gui.centeredText(this.font, prompt, centerX, this.topY + 32 + this.tabsOffsetY, 0xFFE0E0E0);
+            gui.centeredText(this.font, prompt, centerX, this.topY + 28 + this.tabsOffsetY, 0xFFE0E0E0);
         } else {
             String title = this.compactMode ? "OneKingdown - Sala" : "OneKingdown - Configuracao do Mundo";
-            gui.centeredText(this.font, title, centerX, this.topY + 8, 0xFFFFD700);
+            gui.centeredText(this.font, title, centerX, this.topY + 6, 0xFFFFD700);
 
             String codeText = (this.compactMode ? "Codigo: " : "Codigo da Sala: ") + this.roomCode;
-            gui.text(this.font, codeText, this.innerLeft, this.topY + 27 + this.tabsOffsetY, 0xFF55FF55);
+            drawScaledText(gui, codeText, this.innerLeft, this.topY + 22 + this.tabsOffsetY, 0xFF55FF55, textScale);
 
-            String playersLabel = this.compactMode ? "Jogadores (Max 5):" : "Jogadores na Sala (Max 5):";
-            gui.text(this.font, playersLabel, this.innerLeft, this.topY + 51 + this.tabsOffsetY, 0xFFFFFFFF);
-            gui.centeredText(this.font, String.valueOf(selectedPlayers), this.countControlsX + 36, this.topY + 51 + this.tabsOffsetY, 0xFFFFD700);
+            String playersLabel = this.compactMode ? "Reinos (Max 5):" : "Reinos na Sala (Max 5):";
+            drawScaledText(gui, playersLabel, this.innerLeft, this.topY + 42 + this.tabsOffsetY, 0xFFFFFFFF, textScale);
+            gui.centeredText(this.font, String.valueOf(selectedPlayers), this.countControlsX + 34, this.topY + 42 + this.tabsOffsetY, 0xFFFFD700);
 
-            String mapLabel = this.compactMode ? "Minimapa / Mapa:" : "Visibilidade do Mapa:";
-            gui.text(this.font, mapLabel, this.innerLeft, this.topY + 75 + this.tabsOffsetY, 0xFFFFFFFF);
+            for (int v = 0; v < this.visibleRows; v++) {
+                int slotIdx = this.scrollOffset + v;
+                if (slotIdx >= selectedPlayers) break;
 
-            for (int i = 0; i < selectedPlayers; i++) {
-                int rowY = this.rowsStartY + (i * this.rowStep);
-                int textY = rowY + Math.max(1, (this.rowH - 8) / 2);
-                String playerTag = (this.compactMode ? "P" : "Player ") + (i + 1);
-                gui.text(this.font, playerTag, this.innerLeft, textY, 0xFFFFFFFF);
+                int rowY = this.rowsStartY + (v * this.rowStep);
+                int textY = rowY + Math.max(2, (this.rowH - 7) / 2);
+                String playerTag = (this.compactMode ? "R" : "Reino ") + (slotIdx + 1);
+                drawScaledText(gui, playerTag, this.innerLeft, textY, 0xFFFFFFFF, textScale);
 
                 int swatchTop = rowY + 2;
                 int swatchBottom = rowY + this.rowH - 2;
-                gui.fill(this.swatchX, swatchTop, this.swatchX + this.swatchW, swatchBottom, slotBanners[i].argbColor);
+                gui.fill(this.swatchX, swatchTop, this.swatchX + this.swatchW, swatchBottom, slotBanners[slotIdx].argbColor);
                 gui.outline(this.swatchX, swatchTop, this.swatchX + this.swatchW, swatchBottom, 0xFFFFFFFF);
+            }
+
+            // Trilho e indicador visual da barra de rolagem (somente quando necessaria)
+            int maxScroll = Math.max(0, selectedPlayers - this.visibleRows);
+            if (maxScroll > 0) {
+                int trackTop = this.rowsStartY + 16;
+                int trackBottom = this.rowsStartY + this.listAreaH - 18;
+                int trackH = Math.max(6, trackBottom - trackTop);
+                int barLeft = this.scrollBarX + 4;
+                int barRight = this.scrollBarX + this.scrollBarW - 4;
+
+                gui.fill(barLeft, trackTop, barRight, trackBottom, 0x880B0E14);
+                int thumbH = Math.max(6, (trackH * this.visibleRows) / selectedPlayers);
+                int thumbY = trackTop + Math.round(((float) this.scrollOffset / maxScroll) * (trackH - thumbH));
+                gui.fill(barLeft, thumbY, barRight, thumbY + thumbH, 0xFFD4AF37);
             }
         }
 
         if (!feedbackMessage.isEmpty()) {
-            gui.centeredText(this.font, feedbackMessage, centerX, this.topY + this.panelH - 12, 0xFF55FF55);
+            drawScaledText(gui, feedbackMessage, this.innerLeft, this.topY + this.panelH - 10, 0xFF55FF55, 0.80f);
         }
 
         super.extractRenderState(gui, mouseX, mouseY, partialTick);

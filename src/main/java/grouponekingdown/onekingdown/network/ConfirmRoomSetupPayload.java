@@ -13,7 +13,9 @@ public record ConfirmRoomSetupPayload(
         int maxPlayers,
         int[] themeOrdinals,
         int[] bannerOrdinals,
-        boolean mapOpen
+        boolean[] npcSlots,
+        boolean mapOpen,
+        int kingdomSpacing
 ) implements CustomPacketPayload {
 
     public static final Type<ConfirmRoomSetupPayload> TYPE =
@@ -25,14 +27,26 @@ public record ConfirmRoomSetupPayload(
                         buf.writeInt(p.maxPlayers);
                         buf.writeVarIntArray(p.themeOrdinals);
                         buf.writeVarIntArray(p.bannerOrdinals);
+                        buf.writeVarInt(p.npcSlots.length);
+                        for (boolean b : p.npcSlots) {
+                            buf.writeBoolean(b);
+                        }
                         buf.writeBoolean(p.mapOpen);
+                        buf.writeInt(p.kingdomSpacing);
                     },
-                    buf -> new ConfirmRoomSetupPayload(
-                            buf.readInt(),
-                            buf.readVarIntArray(),
-                            buf.readVarIntArray(),
-                            buf.readBoolean()
-                    )
+                    buf -> {
+                        int max = buf.readInt();
+                        int[] themes = buf.readVarIntArray();
+                        int[] banners = buf.readVarIntArray();
+                        int npcLen = buf.readVarInt();
+                        boolean[] npcs = new boolean[npcLen];
+                        for (int i = 0; i < npcLen; i++) {
+                            npcs[i] = buf.readBoolean();
+                        }
+                        boolean mapOpen = buf.readBoolean();
+                        int spacing = buf.readInt();
+                        return new ConfirmRoomSetupPayload(max, themes, banners, npcs, mapOpen, spacing);
+                    }
             );
 
     @Override
@@ -48,7 +62,9 @@ public record ConfirmRoomSetupPayload(
                         payload.maxPlayers(),
                         payload.themeOrdinals(),
                         payload.bannerOrdinals(),
-                        payload.mapOpen()
+                        payload.npcSlots(),
+                        payload.mapOpen(),
+                        payload.kingdomSpacing()
                 );
             }
         });

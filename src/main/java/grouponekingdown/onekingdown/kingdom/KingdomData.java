@@ -19,8 +19,10 @@ public class KingdomData {
         public String roomCode = "";
         public boolean configured = false;
         public boolean mapOpen = true;
+        public int kingdomSpacing = 300;
         public List<Integer> slotThemes = new ArrayList<>();
         public List<Integer> slotBanners = new ArrayList<>();
+        public List<Boolean> slotNpc = new ArrayList<>();
         public List<Kingdom> kingdoms = new ArrayList<>();
 
         public Room() {}
@@ -47,6 +49,12 @@ public class KingdomData {
                 return slotBanners.get(slotIndex);
             }
             return slotIndex % KingdomTheme.BannerColor.values().length;
+        }
+        public boolean isSlotNpc(int slotIndex) {
+            if (slotIndex >= 0 && slotIndex < slotNpc.size()) {
+                return Boolean.TRUE.equals(slotNpc.get(slotIndex));
+            }
+            return false;
         }
     }
 
