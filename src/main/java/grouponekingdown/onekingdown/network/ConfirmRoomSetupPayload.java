@@ -11,7 +11,6 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 
 public record ConfirmRoomSetupPayload(
         int maxPlayers,
-        int[] themeOrdinals,
         int[] bannerOrdinals,
         boolean[] npcSlots,
         boolean mapOpen,
@@ -25,7 +24,6 @@ public record ConfirmRoomSetupPayload(
             StreamCodec.of(
                     (buf, p) -> {
                         buf.writeInt(p.maxPlayers);
-                        buf.writeVarIntArray(p.themeOrdinals);
                         buf.writeVarIntArray(p.bannerOrdinals);
                         buf.writeVarInt(p.npcSlots.length);
                         for (boolean b : p.npcSlots) {
@@ -36,7 +34,6 @@ public record ConfirmRoomSetupPayload(
                     },
                     buf -> {
                         int max = buf.readInt();
-                        int[] themes = buf.readVarIntArray();
                         int[] banners = buf.readVarIntArray();
                         int npcLen = buf.readVarInt();
                         boolean[] npcs = new boolean[npcLen];
@@ -45,7 +42,7 @@ public record ConfirmRoomSetupPayload(
                         }
                         boolean mapOpen = buf.readBoolean();
                         int spacing = buf.readInt();
-                        return new ConfirmRoomSetupPayload(max, themes, banners, npcs, mapOpen, spacing);
+                        return new ConfirmRoomSetupPayload(max, banners, npcs, mapOpen, spacing);
                     }
             );
 
@@ -60,7 +57,6 @@ public record ConfirmRoomSetupPayload(
                 KingdomManager.applyRoomSetup(
                         player,
                         payload.maxPlayers(),
-                        payload.themeOrdinals(),
                         payload.bannerOrdinals(),
                         payload.npcSlots(),
                         payload.mapOpen(),

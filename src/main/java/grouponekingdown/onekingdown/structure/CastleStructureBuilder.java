@@ -168,7 +168,8 @@ public class CastleStructureBuilder {
             );
             StructurePlaceSettings settings = new StructurePlaceSettings()
                     .setRotation(rotation)
-                    .setRotationPivot(new BlockPos(size.getX() / 2, 0, size.getZ() / 2));
+                    .setRotationPivot(new BlockPos(size.getX() / 2, 0, size.getZ() / 2))
+                    .setIgnoreEntities(true);
 
             template.placeInWorld(level, placeOrigin, placeOrigin, settings, level.getRandom(), Block.UPDATE_ALL);
             LOGGER.info("Schematic NBT {} colocado em {} (rotacao {})", structureId, center, rotation);
@@ -701,6 +702,57 @@ public class CastleStructureBuilder {
                 BlockPos roadPos = new BlockPos(rx, surfaceY - 1, rz);
 
                 // Se passar por agua ou vazio, cria base de barro compacto embaixo e barro em cima
+                if (!level.getFluidState(roadPos).isEmpty() || level.getBlockState(roadPos.below()).isAir()) {
+                    level.setBlock(roadPos.below(), mudBase, FAST_BLOCK_FLAGS);
+                }
+                level.setBlock(roadPos, mudBlock, FAST_BLOCK_FLAGS);
+
+                for (int clearY = 1; clearY <= 4; clearY++) {
+                    BlockPos above = roadPos.above(clearY);
+                    if (!level.getBlockState(above).isAir()) {
+                        level.setBlock(above, Blocks.AIR.defaultBlockState(), FAST_BLOCK_FLAGS);
+                    }
+                }
+            }
+        }
+    }
+    public static void buildDirtRoadToCenter(ServerLevel level, KingdomData.Kingdom from, int targetX, int targetZ) {
+        int x0 = from.centerX;
+        int z0 = from.centerZ;
+
+        int dx = targetX - x0;
+        int dz = targetZ - z0;
+        int steps = Math.max(Math.abs(dx), Math.abs(dz));
+        if (steps <= 0) return;
+
+        int halfWidth = 2; // 5 blocos de largura
+        boolean horizontal = Math.abs(dx) >= Math.abs(dz);
+        BlockState mudBlock = Blocks.MUD.defaultBlockState();
+        BlockState mudBase = Blocks.PACKED_MUD.defaultBlockState();
+
+        for (int i = 0; i <= steps; i++) {
+            int cx = x0 + Math.round((float) dx * i / steps);
+            int cz = z0 + Math.round((float) dz * i / steps);
+
+            // Nao invade o interior do reino de origem
+            if (from.contains(new BlockPos(cx, from.centerY, cz))) {
+                continue;
+            }
+
+            // Para a 16 blocos do centro exato para deixar a arena de invasao livre
+            if (Math.abs(cx - targetX) <= 16 && Math.abs(cz - targetZ) <= 16) {
+                continue;
+            }
+
+            level.getChunk(cx >> 4, cz >> 4);
+
+            for (int w = -halfWidth; w <= halfWidth; w++) {
+                int rx = horizontal ? cx : cx + w;
+                int rz = horizontal ? cz + w : cz;
+
+                int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, rx, rz);
+                BlockPos roadPos = new BlockPos(rx, surfaceY - 1, rz);
+
                 if (!level.getFluidState(roadPos).isEmpty() || level.getBlockState(roadPos.below()).isAir()) {
                     level.setBlock(roadPos.below(), mudBase, FAST_BLOCK_FLAGS);
                 }

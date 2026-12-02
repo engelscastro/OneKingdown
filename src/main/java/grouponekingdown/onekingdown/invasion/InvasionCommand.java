@@ -2,11 +2,14 @@ package grouponekingdown.onekingdown.invasion;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import grouponekingdown.onekingdown.kingdom.KingdomData;
+import grouponekingdown.onekingdown.kingdom.KingdomManager;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 
 public final class InvasionCommand {
     private InvasionCommand() {}
@@ -23,12 +26,14 @@ public final class InvasionCommand {
                                 .executes(ctx -> {
                                     String id = StringArgumentType.getString(ctx, "id");
                                     ServerLevel level = ctx.getSource().getLevel();
-                                    BlockPos pos = BlockPos.containing(ctx.getSource().getPosition());
+                                    BlockPos spawnPos = resolveInvasionCenter(ctx.getSource(), level);
 
                                     return InvasionRegistry.get(id).map(def -> {
-                                        boolean started = InvasionManager.startInvasion(level, pos, def);
+                                        boolean started = InvasionManager.startInvasion(level, spawnPos, def);
                                         if (started) {
-                                            ctx.getSource().sendSuccess(() -> Component.literal("Invasão iniciada: " + def.displayName()), true);
+                                            ctx.getSource().sendSuccess(() -> Component.literal(
+                                                    "Invasão iniciada no centro (" + spawnPos.getX() + ", " + spawnPos.getZ() + "): " + def.displayName()
+                                            ), true);
                                             return 1;
                                         }
                                         ctx.getSource().sendFailure(Component.literal("Não foi possível iniciar (já há uma ativa ou o .nbt não foi encontrado)."));
@@ -49,5 +54,23 @@ public final class InvasionCommand {
                             return 1;
                         }))
         );
+    }
+
+    private static BlockPos resolveInvasionCenter(CommandSourceStack source, ServerLevel level) {
+        KingdomManager manager = KingdomManager.get();
+        if (manager != null) {
+            ServerPlayer player = source.getPlayer();
+            KingdomData.Room room = null;
+            if (player != null) {
+                room = manager.getKingdomByPlayer(player.getUUID())
+                        .flatMap(k -> manager.getRoom(k.roomId))
+                        .orElse(null);
+            }
+            if (room == null) {
+                room = manager.getOrCreatePrimaryRoom();
+            }
+            return KingdomManager.getRoomCenterPos(level, room);
+        }
+        return BlockPos.containing(source.getPosition());
     }
 }

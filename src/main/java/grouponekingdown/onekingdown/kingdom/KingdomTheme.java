@@ -7,9 +7,13 @@ import net.minecraft.world.level.block.Blocks;
 
 public enum KingdomTheme {
     PLAINS("Planicie", Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.STONE_BRICKS, Blocks.DIRT_PATH),
-    DESERT("Deserto (Areia)", Blocks.SAND, Blocks.SANDSTONE, Blocks.CHISELED_SANDSTONE, Blocks.SMOOTH_SANDSTONE),
-    ICE("Cidade do Gelo", Blocks.SNOW_BLOCK, Blocks.PACKED_ICE, Blocks.BLUE_ICE, Blocks.PACKED_ICE),
-    TAIGA("Floresta Taiga", Blocks.PODZOL, Blocks.COARSE_DIRT, Blocks.MOSSY_STONE_BRICKS, Blocks.SPRUCE_PLANKS),
+    DESERT("Deserto", Blocks.SAND, Blocks.SANDSTONE, Blocks.CHISELED_SANDSTONE, Blocks.SMOOTH_SANDSTONE),
+    BADLANDS("Terras Aridas", Blocks.RED_SAND, Blocks.TERRACOTTA, Blocks.CHISELED_RED_SANDSTONE, Blocks.PACKED_MUD),
+    SAVANNA("Savana", Blocks.GRASS_BLOCK, Blocks.COARSE_DIRT, Blocks.ACACIA_PLANKS, Blocks.DIRT_PATH),
+    ICE("Neve e Gelo", Blocks.SNOW_BLOCK, Blocks.PACKED_ICE, Blocks.BLUE_ICE, Blocks.PACKED_ICE),
+    TAIGA("Taiga", Blocks.PODZOL, Blocks.COARSE_DIRT, Blocks.MOSSY_STONE_BRICKS, Blocks.SPRUCE_PLANKS),
+    JUNGLE("Selva", Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.MOSSY_COBBLESTONE, Blocks.JUNGLE_PLANKS),
+    SWAMP("Pantano", Blocks.GRASS_BLOCK, Blocks.MUD, Blocks.MUD_BRICKS, Blocks.PACKED_MUD),
     VOLCANIC("Terras Vulcanicas", Blocks.BLACKSTONE, Blocks.BASALT, Blocks.POLISHED_BLACKSTONE_BRICKS, Blocks.MAGMA_BLOCK);
 
     public final String displayName;

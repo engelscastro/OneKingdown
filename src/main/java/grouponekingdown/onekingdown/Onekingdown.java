@@ -38,6 +38,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.registries.DeferredBlock;
 import net.neoforged.neoforge.registries.DeferredHolder;
@@ -96,6 +97,9 @@ public class Onekingdown {
             InvasionManager.tick(event.getServer().overworld());
             ProgressiveStructureBuilder.tick(event.getServer().overworld());
         });
+
+        NeoForge.EVENT_BUS.addListener((ServerStartingEvent event) -> InvasionManager.reset());
+        NeoForge.EVENT_BUS.addListener((ServerStoppingEvent event) -> InvasionManager.reset());
 
         modEventBus.addListener(this::addCreative);
     }

@@ -23,7 +23,6 @@ public class RoomSetupScreen extends Screen {
     private int selectedPlayers;
     private boolean mapOpen = true;
     private int mapSizeIndex = 0; // 0 = Pequeno (300), 1 = Medio (600), 2 = Grande (1000)
-    private final KingdomTheme[] slotThemes = new KingdomTheme[MAX_SLOTS];
     private final KingdomTheme.BannerColor[] slotBanners = new KingdomTheme.BannerColor[MAX_SLOTS];
     private final boolean[] slotIsNpc = new boolean[MAX_SLOTS];
 
@@ -55,8 +54,6 @@ public class RoomSetupScreen extends Screen {
     private int labelW;
     private int roleBtnX;
     private int roleBtnW;
-    private int terrainBtnX;
-    private int terrainBtnW;
     private int bannerBtnX;
     private int bannerBtnW;
     private int swatchX;
@@ -70,13 +67,6 @@ public class RoomSetupScreen extends Screen {
         this.joinTabActive = roomAlreadyConfigured;
         this.selectedPlayers = Math.max(1, Math.min(MAX_SLOTS, maxPlayers > 0 ? maxPlayers : 2));
 
-        KingdomTheme[] defaults = {
-                KingdomTheme.PLAINS,
-                KingdomTheme.DESERT,
-                KingdomTheme.ICE,
-                KingdomTheme.TAIGA,
-                KingdomTheme.VOLCANIC
-        };
         KingdomTheme.BannerColor[] defaultColors = {
                 KingdomTheme.BannerColor.RED,
                 KingdomTheme.BannerColor.BLUE,
@@ -85,7 +75,6 @@ public class RoomSetupScreen extends Screen {
                 KingdomTheme.BannerColor.PURPLE
         };
         for (int i = 0; i < MAX_SLOTS; i++) {
-            slotThemes[i] = defaults[i];
             slotBanners[i] = defaultColors[i];
             slotIsNpc[i] = (i > 0);
         }
@@ -95,8 +84,8 @@ public class RoomSetupScreen extends Screen {
         int marginX = 10;
         int marginY = 6;
 
-        this.panelW = Math.min(400, Math.max(250, this.width - (marginX * 2)));
-        this.compactMode = this.panelW < 340;
+        this.panelW = Math.min(380, Math.max(250, this.width - (marginX * 2)));
+        this.compactMode = this.panelW < 330;
         this.padding = this.compactMode ? 8 : 12;
         this.left = (this.width - this.panelW) / 2;
         this.innerLeft = this.left + this.padding;
@@ -117,7 +106,6 @@ public class RoomSetupScreen extends Screen {
         this.rowH = 18;
         this.rowStep = 20;
 
-        // Mostra todas as linhas que couberem na tela; so ativa rolagem se realmente faltar altura
         int maxRowsByScreen = Math.max(1, (availH - headerH - footerH) / this.rowStep);
         this.visibleRows = Math.min(selectedPlayers, maxRowsByScreen);
 
@@ -136,18 +124,14 @@ public class RoomSetupScreen extends Screen {
         int contentRight = needsScroll ? (this.scrollBarX - 4) : this.innerRight;
         int contentW = contentRight - this.innerLeft;
 
-        int gap = 4;
-        this.labelW = this.compactMode ? 18 : 36;
-        this.roleBtnW = this.compactMode ? 40 : 48;
-        this.swatchW = 10;
-        int usableForButtons = Math.max(84, contentW - this.labelW - this.roleBtnW - this.swatchW - (gap * 4));
-
-        this.terrainBtnW = (int) Math.round(usableForButtons * 0.56);
-        this.bannerBtnW = usableForButtons - this.terrainBtnW;
+        int gap = 5;
+        this.labelW = this.compactMode ? 22 : 44;
+        this.roleBtnW = this.compactMode ? 48 : 64;
+        this.swatchW = 12;
+        this.bannerBtnW = Math.max(72, contentW - this.labelW - this.roleBtnW - this.swatchW - (gap * 3));
 
         this.roleBtnX = this.innerLeft + this.labelW + gap;
-        this.terrainBtnX = this.roleBtnX + this.roleBtnW + gap;
-        this.bannerBtnX = this.terrainBtnX + this.terrainBtnW + gap;
+        this.bannerBtnX = this.roleBtnX + this.roleBtnW + gap;
         this.swatchX = this.bannerBtnX + this.bannerBtnW + gap;
 
         this.countControlsX = this.innerRight - 68;
@@ -259,7 +243,7 @@ public class RoomSetupScreen extends Screen {
                 }
         ).bounds(this.innerLeft + halfOptW + optGap, optionsRowY, this.innerW - halfOptW - optGap, 16).build());
 
-        // Linhas dos reinos
+        // Linhas dos reinos (terreno definido automaticamente pelo bioma local)
         for (int v = 0; v < this.visibleRows; v++) {
             final int slotIdx = this.scrollOffset + v;
             if (slotIdx >= selectedPlayers) break;
@@ -281,22 +265,12 @@ public class RoomSetupScreen extends Screen {
                 ).bounds(this.roleBtnX, rowY, this.roleBtnW, this.rowH).build());
             }
 
-            String terrainLabel = (this.compactMode ? "" : "Terreno: ") + slotThemes[slotIdx].displayName;
-            this.addRenderableWidget(Button.builder(
-                    Component.literal(terrainLabel),
-                    btn -> {
-                        slotThemes[slotIdx] = slotThemes[slotIdx].next();
-                        String updated = (this.compactMode ? "" : "Terreno: ") + slotThemes[slotIdx].displayName;
-                        btn.setMessage(Component.literal(updated));
-                    }
-            ).bounds(this.terrainBtnX, rowY, this.terrainBtnW, this.rowH).build());
-
-            String bannerLabel = (this.compactMode ? "" : "Cor: ") + slotBanners[slotIdx].displayName;
+            String bannerLabel = (this.compactMode ? "" : "Bandeira: ") + slotBanners[slotIdx].displayName;
             this.addRenderableWidget(Button.builder(
                     Component.literal(bannerLabel),
                     btn -> {
                         slotBanners[slotIdx] = slotBanners[slotIdx].next();
-                        String updated = (this.compactMode ? "" : "Cor: ") + slotBanners[slotIdx].displayName;
+                        String updated = (this.compactMode ? "" : "Bandeira: ") + slotBanners[slotIdx].displayName;
                         btn.setMessage(Component.literal(updated));
                     }
             ).bounds(this.bannerBtnX, rowY, this.bannerBtnW, this.rowH).build());
@@ -327,17 +301,15 @@ public class RoomSetupScreen extends Screen {
         int startBtnW = Math.min(210, this.innerW);
         int startBtnY = this.rowsStartY + this.listAreaH + 5;
         this.addRenderableWidget(Button.builder(Component.literal("Iniciar Jogo e Gerar Reinos"), btn -> {
-            int[] themes = new int[selectedPlayers];
             int[] banners = new int[selectedPlayers];
             boolean[] npcs = new boolean[selectedPlayers];
             for (int i = 0; i < selectedPlayers; i++) {
-                themes[i] = slotThemes[i].ordinal();
                 banners[i] = slotBanners[i].ordinal();
                 npcs[i] = (i > 0) && slotIsNpc[i];
             }
             int spacing = MAP_SIZE_VALUES[mapSizeIndex];
             ClientPacketDistributor.sendToServer(
-                    new ConfirmRoomSetupPayload(selectedPlayers, themes, banners, npcs, mapOpen, spacing)
+                    new ConfirmRoomSetupPayload(selectedPlayers, banners, npcs, mapOpen, spacing)
             );
             this.onClose();
         }).bounds(centerX - (startBtnW / 2), startBtnY, startBtnW, 18).build());
@@ -416,7 +388,6 @@ public class RoomSetupScreen extends Screen {
                 gui.outline(this.swatchX, swatchTop, this.swatchX + this.swatchW, swatchBottom, 0xFFFFFFFF);
             }
 
-            // Trilho e indicador visual da barra de rolagem (somente quando necessaria)
             int maxScroll = Math.max(0, selectedPlayers - this.visibleRows);
             if (maxScroll > 0) {
                 int trackTop = this.rowsStartY + 16;

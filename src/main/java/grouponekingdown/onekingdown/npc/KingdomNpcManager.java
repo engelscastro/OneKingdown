@@ -72,8 +72,8 @@ public class KingdomNpcManager {
      */
     public static void syncKingdomNpcs(ServerLevel level, KingdomData.Kingdom kingdom) {
         AABB searchBox = new AABB(
-                kingdom.getMinX() - 4, kingdom.centerY - 10, kingdom.getMinZ() - 4,
-                kingdom.getMaxX() + 4, kingdom.centerY + 35, kingdom.getMaxZ() + 4
+                kingdom.getMinX() - 8, kingdom.centerY - 30, kingdom.getMinZ() - 8,
+                kingdom.getMaxX() + 8, kingdom.centerY + 80, kingdom.getMaxZ() + 8
         );
         List<Entity> existing = level.getEntities((Entity) null, searchBox,
                 e -> kingdom.ownerUuid.equals(e.getPersistentData().getString(TAG_OWNER).orElse("")));
@@ -104,18 +104,34 @@ public class KingdomNpcManager {
             String role = e.getPersistentData().getString(TAG_ROLE).orElse("");
             switch (role) {
                 case ROLE_KING -> {
+                    if (hasKing) {
+                        e.discard();
+                        continue;
+                    }
                     hasKing = true;
                     e.teleportTo(kingdom.centerX + 0.5, kingY, kingdom.centerZ - 1.0);
                 }
                 case ROLE_GUARD_LEADER -> {
+                    if (hasGuardLeader) {
+                        e.discard();
+                        continue;
+                    }
                     hasGuardLeader = true;
                     e.teleportTo(barracksPos.getX() + 0.5, barracksY, barracksPos.getZ() + 0.5);
                 }
                 case ROLE_MINE_MASTER -> {
+                    if (hasMineMaster) {
+                        e.discard();
+                        continue;
+                    }
                     hasMineMaster = true;
                     e.teleportTo(minePos.getX() + 0.5, mineY, minePos.getZ() + 0.5);
                 }
                 case ROLE_FARM_MASTER -> {
+                    if (hasFarmMaster) {
+                        e.discard();
+                        continue;
+                    }
                     hasFarmMaster = true;
                     e.teleportTo(farmPos.getX() + 0.5, farmY, farmPos.getZ() + 2.0);
                 }
@@ -123,7 +139,6 @@ public class KingdomNpcManager {
                 case ROLE_MINER_UNIT -> currentMiners++;
                 case ROLE_FARMER_UNIT -> currentFarmers++;
                 case ROLE_WORKER_UNIT -> {
-                    // Migra trabalhadores antigos automaticamente pela tag do nome
                     String customName = e.hasCustomName() ? e.getCustomName().getString() : "";
                     if (customName.contains("Mineiro")) {
                         e.getPersistentData().putString(TAG_ROLE, ROLE_MINER_UNIT);
@@ -561,5 +576,193 @@ public class KingdomNpcManager {
         }
         player.getInventory().setChanged();
         player.inventoryMenu.broadcastChanges();
+    }
+    public static void executeTroopCommand(ServerLevel overworld, ServerPlayer general, String order, int groupSize) {
+        KingdomManager manager = KingdomManager.get();
+        if (manager == null) return;
+
+        Optional<KingdomData.Kingdom> kingdomOpt = manager.getKingdomByPlayer(general.getUUID());
+        if (kingdomOpt.isEmpty()) {
+            general.sendSystemMessage(Component.literal("§c[OneKingdown] Voce nao possui um reino ativo."));
+            return;
+        }
+        KingdomData.Kingdom kingdom = kingdomOpt.get();
+
+        AABB searchBox = new AABB(
+                Math.min(kingdom.getMinX(), general.getBlockX()) - 96, kingdom.centerY - 30, Math.min(kingdom.getMinZ(), general.getBlockZ()) - 96,
+                Math.max(kingdom.getMaxX(), general.getBlockX()) + 96, kingdom.centerY + 60, Math.max(kingdom.getMaxZ(), general.getBlockZ()) + 96
+        );
+
+        String ownerId = general.getUUID().toString();
+        List<Mob> guards = new java.util.ArrayList<>();
+        for (Entity e : overworld.getEntities((Entity) null, searchBox, ent ->
+                ent instanceof Mob && ent.isAlive()
+                        && ownerId.equals(ent.getPersistentData().getString(TAG_OWNER).orElse(""))
+                        && ROLE_GUARD_UNIT.equals(ent.getPersistentData().getString(TAG_ROLE).orElse("")))) {
+            guards.add((Mob) e);
+        }
+
+        if (guards.isEmpty()) {
+            general.sendSystemMessage(Component.literal("§c[Tropas] Nenhum guarda encontrado para receber a ordem."));
+            return;
+        }
+
+        guards.sort(java.util.Comparator.comparingDouble(g -> g.distanceToSqr(general)));
+
+        int targetCount = (groupSize <= 0) ? guards.size() : Math.min(groupSize, guards.size());
+        List<Mob> selected = guards.subList(0, targetCount);
+
+        int sideLen = (kingdom.getMaxX() - 2) - (kingdom.getMinX() + 2);
+        int perimeter = Math.max(4, sideLen * 4);
+
+        for (int i = 0; i < selected.size(); i++) {
+            Mob guard = selected.get(i);
+            CompoundTag data = guard.getPersistentData();
+            data.putString("onekingdown_order", order);
+
+            switch (order) {
+                case "KING" -> {
+                    double angle = (2 * Math.PI * i) / Math.max(1, selected.size());
+                    int tx = kingdom.centerX + (int) Math.round(Math.cos(angle) * 4.0);
+                    int tz = (kingdom.centerZ - 1) + (int) Math.round(Math.sin(angle) * 4.0);
+                    int ty = findSafeStandingY(overworld, tx, kingdom.centerY, tz);
+                    data.putInt("onekingdown_target_x", tx);
+                    data.putInt("onekingdown_target_y", ty);
+                    data.putInt("onekingdown_target_z", tz);
+                    moveGuardStepToward(overworld, guard, tx + 0.5, ty, tz + 0.5, 1.15);
+                }
+                case "GOTO_GENERAL" -> {
+                    double angle = (2 * Math.PI * i) / Math.max(1, selected.size());
+                    int tx = general.getBlockX() + (int) Math.round(Math.cos(angle) * 3.0);
+                    int tz = general.getBlockZ() + (int) Math.round(Math.sin(angle) * 3.0);
+                    int ty = findSafeStandingY(overworld, tx, general.getBlockY() - 2, tz);
+                    data.putInt("onekingdown_target_x", tx);
+                    data.putInt("onekingdown_target_y", ty);
+                    data.putInt("onekingdown_target_z", tz);
+                    moveGuardStepToward(overworld, guard, tx + 0.5, ty, tz + 0.5, 1.15);
+                }
+                case "FOLLOW_GENERAL" -> {
+                    moveGuardStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.20);
+                }
+                case "SURROUND" -> {
+                    int startPos = (int) Math.round((double) i * perimeter / Math.max(1, selected.size())) % perimeter;
+                    data.putInt("onekingdown_patrol_pos", startPos);
+                    int[] wp = getPerimeterPoint(kingdom, startPos);
+                    int ty = findSafeStandingY(overworld, wp[0], kingdom.centerY, wp[1]);
+                    moveGuardStepToward(overworld, guard, wp[0] + 0.5, ty, wp[1] + 0.5, 1.10);
+                }
+                default -> {
+                    return;
+                }
+            }
+        }
+
+        String orderLabel = switch (order) {
+            case "KING" -> "escoltar o Rei";
+            case "GOTO_GENERAL" -> "ir ate a posicao do General";
+            case "FOLLOW_GENERAL" -> "seguir o General continuamente";
+            case "SURROUND" -> "patrulhar ao redor do reino";
+            default -> order;
+        };
+        general.sendSystemMessage(Component.literal(
+                "§9[Tropas] Ordem enviada para §f" + selected.size() + " guarda(s)§9: " + orderLabel + "."
+        ));
+    }
+
+    /**
+     * Mantem os guardas executando suas ordens ativas (caminhada longa sem teleporte, patrulha ao redor do reino e seguir o General).
+     */
+    public static void tickTroopOrders(ServerLevel overworld, KingdomData.Kingdom kingdom, ServerPlayer general) {
+        AABB searchBox = new AABB(
+                Math.min(kingdom.getMinX(), general.getBlockX()) - 96, kingdom.centerY - 30, Math.min(kingdom.getMinZ(), general.getBlockZ()) - 96,
+                Math.max(kingdom.getMaxX(), general.getBlockX()) + 96, kingdom.centerY + 60, Math.max(kingdom.getMaxZ(), general.getBlockZ()) + 96
+        );
+
+        String ownerId = kingdom.ownerUuid;
+        int sideLen = (kingdom.getMaxX() - 2) - (kingdom.getMinX() + 2);
+        int perimeter = Math.max(4, sideLen * 4);
+
+        for (Entity e : overworld.getEntities((Entity) null, searchBox, ent ->
+                ent instanceof Mob && ent.isAlive()
+                        && ownerId.equals(ent.getPersistentData().getString(TAG_OWNER).orElse(""))
+                        && ROLE_GUARD_UNIT.equals(ent.getPersistentData().getString(TAG_ROLE).orElse("")))) {
+            Mob guard = (Mob) e;
+            // Se estiver em combate com um monstro, nao interrompe o combate
+            if (guard.getTarget() != null && guard.getTarget().isAlive()) continue;
+
+            CompoundTag data = guard.getPersistentData();
+            String order = data.getString("onekingdown_order").orElse("");
+            if (order.isEmpty()) continue;
+
+            switch (order) {
+                case "FOLLOW_GENERAL" -> {
+                    double distSq = guard.distanceToSqr(general);
+                    if (distSq > 4.0 * 4.0) {
+                        moveGuardStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.20);
+                    }
+                }
+                case "SURROUND" -> {
+                    int posOnPerimeter = data.getInt("onekingdown_patrol_pos").orElse(0);
+                    int[] wp = getPerimeterPoint(kingdom, posOnPerimeter);
+                    int ty = findSafeStandingY(overworld, wp[0], kingdom.centerY, wp[1]);
+
+                    // Quando chega perto do ponto atual, avanca 12 blocos ao redor do perimetro
+                    if (guard.distanceToSqr(wp[0] + 0.5, ty, wp[1] + 0.5) <= 4.5 * 4.5) {
+                        posOnPerimeter = (posOnPerimeter + 12) % perimeter;
+                        data.putInt("onekingdown_patrol_pos", posOnPerimeter);
+                        wp = getPerimeterPoint(kingdom, posOnPerimeter);
+                        ty = findSafeStandingY(overworld, wp[0], kingdom.centerY, wp[1]);
+                    }
+                    moveGuardStepToward(overworld, guard, wp[0] + 0.5, ty, wp[1] + 0.5, 1.10);
+                }
+                case "KING", "GOTO_GENERAL" -> {
+                    int tx = data.getInt("onekingdown_target_x").orElse(kingdom.centerX);
+                    int ty = data.getInt("onekingdown_target_y").orElse(kingdom.centerY);
+                    int tz = data.getInt("onekingdown_target_z").orElse(kingdom.centerZ);
+                    if (guard.distanceToSqr(tx + 0.5, ty, tz + 0.5) > 3.5 * 3.5) {
+                        moveGuardStepToward(overworld, guard, tx + 0.5, ty, tz + 0.5, 1.15);
+                    }
+                }
+            }
+        }
+    }
+
+    private static int[] getPerimeterPoint(KingdomData.Kingdom kingdom, int posOnPerimeter) {
+        int minX = kingdom.getMinX() + 2;
+        int maxX = kingdom.getMaxX() - 2;
+        int minZ = kingdom.getMinZ() + 2;
+        int maxZ = kingdom.getMaxZ() - 2;
+        int sideLen = Math.max(1, maxX - minX);
+        int perimeter = sideLen * 4;
+        int p = Math.floorMod(posOnPerimeter, perimeter);
+
+        if (p < sideLen) {
+            return new int[]{minX + p, minZ};
+        } else if (p < sideLen * 2) {
+            return new int[]{maxX, minZ + (p - sideLen)};
+        } else if (p < sideLen * 3) {
+            return new int[]{maxX - (p - sideLen * 2), maxZ};
+        } else {
+            return new int[]{minX, maxZ - (p - sideLen * 3)};
+        }
+    }
+
+    /**
+     * Caminha em passos de ate 20 blocos para que o pathfinding vanilla funcione em longas distancias sem teleporte.
+     */
+    private static void moveGuardStepToward(ServerLevel level, Mob guard, double tx, double ty, double tz, double speed) {
+        double dx = tx - guard.getX();
+        double dz = tz - guard.getZ();
+        double dist = Math.hypot(dx, dz);
+
+        if (dist > 20.0) {
+            double ratio = 20.0 / dist;
+            int stepX = (int) Math.round(guard.getX() + dx * ratio);
+            int stepZ = (int) Math.round(guard.getZ() + dz * ratio);
+            int stepY = findSafeStandingY(level, stepX, guard.getBlockY() - 3, stepZ);
+            guard.getNavigation().moveTo(stepX + 0.5, stepY, stepZ + 0.5, speed);
+        } else {
+            guard.getNavigation().moveTo(tx, ty, tz, speed);
+        }
     }
 }

@@ -8,6 +8,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
+import grouponekingdown.onekingdown.network.TroopCommandPayload;
 
 public record KingdomHudPayload(
         int ores,
@@ -105,6 +106,11 @@ public record KingdomHudPayload(
                 PlaceStructurePayload.TYPE,
                 PlaceStructurePayload.STREAM_CODEC,
                 PlaceStructurePayload::handleOnServer
+        );
+        registrar.playToServer(
+                TroopCommandPayload.TYPE,
+                TroopCommandPayload.STREAM_CODEC,
+                TroopCommandPayload::handleOnServer
         );
     }
 
