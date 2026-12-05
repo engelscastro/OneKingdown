@@ -1,5 +1,6 @@
 package grouponekingdown.onekingdown.kingdom;
 
+import grouponekingdown.onekingdown.network.KingDialoguePayload;
 import grouponekingdown.onekingdown.network.OpenRecruiterPayload;
 import grouponekingdown.onekingdown.npc.ModEntities;
 import net.minecraft.core.BlockPos;
@@ -25,6 +26,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.function.BiPredicate;
 
 public class KingdomNpcManager {
     public static final String TAG_ROLE = "onekingdown_role";
@@ -36,6 +38,7 @@ public class KingdomNpcManager {
     public static final String ROLE_GUARD_LEADER = "GUARD_LEADER";
     public static final String ROLE_MINE_MASTER = "MINE_MASTER";
     public static final String ROLE_FARM_MASTER = "FARM_MASTER";
+    public static final String ROLE_BUILDER_UNIT = "BUILDER_UNIT";
     public static final String ROLE_GUARD_UNIT = "GUARD_UNIT";
     public static final String ROLE_MINER_UNIT = "MINER_UNIT";
     public static final String ROLE_FARMER_UNIT = "FARMER_UNIT";
@@ -68,12 +71,12 @@ public class KingdomNpcManager {
     }
 
     /**
-     * Garante que o Rei, os 3 gerenciadores, trabalhadores visuais e guardas ativos existam no reino.
+     * Garante que o Rei, os 3 gerenciadores, o Construtor Real, trabalhadores visuais e guardas ativos existam no reino.
      */
     public static void syncKingdomNpcs(ServerLevel level, KingdomData.Kingdom kingdom) {
         AABB searchBox = new AABB(
-                kingdom.getMinX() - 8, kingdom.centerY - 30, kingdom.getMinZ() - 8,
-                kingdom.getMaxX() + 8, kingdom.centerY + 80, kingdom.getMaxZ() + 8
+                kingdom.getMinX() - 16, kingdom.centerY - 30, kingdom.getMinZ() - 16,
+                kingdom.getMaxX() + 16, kingdom.centerY + 80, kingdom.getMaxZ() + 16
         );
         List<Entity> existing = level.getEntities((Entity) null, searchBox,
                 e -> kingdom.ownerUuid.equals(e.getPersistentData().getString(TAG_OWNER).orElse("")));
@@ -82,6 +85,7 @@ public class KingdomNpcManager {
         boolean hasGuardLeader = false;
         boolean hasMineMaster = false;
         boolean hasFarmMaster = false;
+        boolean hasBuilder = false;
         int currentGuards = 0;
         int currentMiners = 0;
         int currentFarmers = 0;
@@ -135,6 +139,13 @@ public class KingdomNpcManager {
                     hasFarmMaster = true;
                     e.teleportTo(farmPos.getX() + 0.5, farmY, farmPos.getZ() + 2.0);
                 }
+                case ROLE_BUILDER_UNIT -> {
+                    if (hasBuilder) {
+                        e.discard();
+                        continue;
+                    }
+                    hasBuilder = true;
+                }
                 case ROLE_GUARD_UNIT -> currentGuards++;
                 case ROLE_MINER_UNIT -> currentMiners++;
                 case ROLE_FARMER_UNIT -> currentFarmers++;
@@ -175,20 +186,64 @@ public class KingdomNpcManager {
                     farmPos.getX() + 0.5, farmY, farmPos.getZ() + 2.0, true);
         }
 
-        // 5. Guardas ativos patrulhando o castelo e atacando monstros
+        // 5. Construtor Real (caminha ate as obras e levanta estruturas/muralha de baixo para cima)
+        if (!hasBuilder) {
+            spawnBuilderUnit(level, kingdom);
+        }
+
+        // 6. Guardas ativos patrulhando o castelo e atacando monstros
         for (int i = currentGuards; i < kingdom.guardsCount; i++) {
             spawnGuardUnit(level, kingdom, i);
         }
 
-        // 6. Mineiros na Mina
+        // 7. Mineiros na Mina
         for (int i = currentMiners; i < kingdom.minersCount; i++) {
             spawnLeveledWorker(level, kingdom, "MINER", 1);
         }
 
-        // 7. Fazendeiros na Plantacao
+        // 8. Fazendeiros na Plantacao
         for (int i = currentFarmers; i < kingdom.farmersCount; i++) {
             spawnLeveledWorker(level, kingdom, "FARMER", 1);
         }
+    }
+
+    public static Mob getOrSpawnBuilder(ServerLevel level, KingdomData.Kingdom kingdom) {
+        AABB searchBox = new AABB(
+                kingdom.getMinX() - 64, kingdom.centerY - 30, kingdom.getMinZ() - 64,
+                kingdom.getMaxX() + 64, kingdom.centerY + 80, kingdom.getMaxZ() + 64
+        );
+        List<Entity> found = level.getEntities((Entity) null, searchBox, e ->
+                e instanceof Mob && e.isAlive()
+                        && kingdom.ownerUuid.equals(e.getPersistentData().getString(TAG_OWNER).orElse(""))
+                        && ROLE_BUILDER_UNIT.equals(e.getPersistentData().getString(TAG_ROLE).orElse("")));
+
+        if (!found.isEmpty()) {
+            return (Mob) found.get(0);
+        }
+        return spawnBuilderUnit(level, kingdom);
+    }
+
+    private static Mob spawnBuilderUnit(ServerLevel level, KingdomData.Kingdom kingdom) {
+        Mob builder = createMob(level, "villager");
+        if (builder == null) return null;
+
+        int bx = kingdom.centerX + 3;
+        int bz = kingdom.centerZ + 2;
+        int by = findSafeStandingY(level, bx, kingdom.centerY, bz);
+
+        builder.setPos(bx + 0.5, by, bz + 0.5);
+        builder.setCustomName(Component.literal("§6§lConstrutor Real"));
+        builder.setCustomNameVisible(true);
+        builder.setPersistenceRequired();
+        builder.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
+
+        CompoundTag tag = builder.getPersistentData();
+        tag.putString(TAG_ROLE, ROLE_BUILDER_UNIT);
+        tag.putString(TAG_OWNER, kingdom.ownerUuid);
+        tag.putBoolean(TAG_PROTECTED, true);
+
+        level.addFreshEntity(builder);
+        return builder;
     }
 
     private static void spawnStationaryNpc(ServerLevel level, KingdomData.Kingdom kingdom,
@@ -232,7 +287,7 @@ public class KingdomNpcManager {
     }
 
     /**
-     * Trata clique direito do General nos NPCs gerenciadores ou no Rei.
+     * Trata clique direito do General nos NPCs gerenciadores, no Construtor ou no Rei.
      */
     public static boolean handleNpcInteract(ServerLevel overworld, ServerPlayer player, Entity target) {
         String role = target.getPersistentData().getString(TAG_ROLE).orElse("");
@@ -258,20 +313,179 @@ public class KingdomNpcManager {
                     held.shrink(1);
                     manager.addXpAndCheckUpgrade(overworld, player, xpGain);
                 } else {
-                    player.sendSystemMessage(Component.literal(
-                            "§6[Rei] §fGeneral " + player.getName().getString()
-                                    + ", proteja nosso trono! Nosso reino esta no §eNivel " + kingdom.level
-                                    + " (Tier " + kingdom.currentTier + ")§f.\n"
-                                    + "§7Dica: Clique em mim segurando §eOuro§7, §fFerro§7 ou §aEsmeralda§7 para investir no reino e subir de nivel!"
+                    PacketDistributor.sendToPlayer(player, KingDialoguePayload.of(
+                            KingDialoguePose.NORMAL,
+                            "Conselho Real",
+                            "General " + player.getName().getString()
+                                    + ", estamos no Nível " + kingdom.level
+                                    + " (Tier " + kingdom.currentTier + "). Entregue-me Ouro, Ferro ou Esmeraldas para evoluir o reino!",
+                            110
                     ));
                 }
             }
+            case ROLE_BUILDER_UNIT -> player.sendSystemMessage(Component.literal(
+                    "§6[Construtor] §fPronto para construir, General! Pressione §e[G]§f e escolha uma estrutura ou a Muralha da Cidade."
+            ));
             case ROLE_GUARD_LEADER -> openRecruiterGui(player, "GUARD");
             case ROLE_MINE_MASTER -> openRecruiterGui(player, "MINE");
             case ROLE_FARM_MASTER -> openRecruiterGui(player, "FARM");
         }
         return true;
     }
+
+    // ==================== COBRANCA HIBRIDA (INVENTARIO + BAUS DO REINO) ====================
+
+    public static int countHybridWood(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom) {
+        return countInInventory(player, KingdomNpcManager::isWoodItem)
+                + countInKingdomChests(overworld, kingdom, KingdomNpcManager::isWoodItem);
+    }
+
+    public static int countHybridOres(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom) {
+        return countInInventory(player, KingdomNpcManager::isOreOrMetal)
+                + countInKingdomChests(overworld, kingdom, KingdomNpcManager::isOreOrMetal);
+    }
+
+    public static boolean consumeHybridResources(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom,
+                                                 int woodCost, int oreCost) {
+        if (countHybridWood(overworld, player, kingdom) < woodCost
+                || countHybridOres(overworld, player, kingdom) < oreCost) {
+            return false;
+        }
+
+        int remainingWood = consumeFromInventory(player, woodCost, KingdomNpcManager::isWoodItem);
+        if (remainingWood > 0) {
+            consumeFromKingdomChests(overworld, kingdom, remainingWood, KingdomNpcManager::isWoodItem);
+        }
+
+        int remainingOres = consumeFromInventory(player, oreCost, KingdomNpcManager::isOreOrMetal);
+        if (remainingOres > 0) {
+            consumeFromKingdomChests(overworld, kingdom, remainingOres, KingdomNpcManager::isOreOrMetal);
+        }
+
+        return true;
+    }
+
+    private static int countInInventory(ServerPlayer player, BiPredicate<Item, String> matcher) {
+        int total = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.isEmpty()) continue;
+            Item item = stack.getItem();
+            String path = BuiltInRegistries.ITEM.getKey(item).getPath();
+            if (matcher.test(item, path)) {
+                total += stack.getCount();
+            }
+        }
+        return total;
+    }
+
+    private static int consumeFromInventory(ServerPlayer player, int amount, BiPredicate<Item, String> matcher) {
+        int remaining = amount;
+        for (int i = 0; i < player.getInventory().getContainerSize() && remaining > 0; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.isEmpty()) continue;
+            Item item = stack.getItem();
+            String path = BuiltInRegistries.ITEM.getKey(item).getPath();
+            if (matcher.test(item, path)) {
+                int take = Math.min(remaining, stack.getCount());
+                stack.shrink(take);
+                remaining -= take;
+            }
+        }
+        player.getInventory().setChanged();
+        player.inventoryMenu.broadcastChanges();
+        return remaining;
+    }
+
+    private static int countInKingdomChests(ServerLevel overworld, KingdomData.Kingdom kingdom, BiPredicate<Item, String> matcher) {
+        int total = 0;
+        int minChunkX = kingdom.getMinX() >> 4;
+        int maxChunkX = kingdom.getMaxX() >> 4;
+        int minChunkZ = kingdom.getMinZ() >> 4;
+        int maxChunkZ = kingdom.getMaxZ() >> 4;
+
+        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+                if (!overworld.hasChunk(cx, cz)) continue;
+                var chunk = overworld.getChunk(cx, cz);
+                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    BlockPos pos = be.getBlockPos();
+                    if (!kingdom.contains(pos) || pos.getY() < kingdom.centerY - 2 || pos.getY() > kingdom.centerY + 30) {
+                        continue;
+                    }
+                    if (be instanceof Container container) {
+                        for (int i = 0; i < container.getContainerSize(); i++) {
+                            ItemStack stack = container.getItem(i);
+                            if (stack.isEmpty()) continue;
+                            Item item = stack.getItem();
+                            String path = BuiltInRegistries.ITEM.getKey(item).getPath();
+                            if (matcher.test(item, path)) {
+                                total += stack.getCount();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return total;
+    }
+
+    private static int consumeFromKingdomChests(ServerLevel overworld, KingdomData.Kingdom kingdom, int amount,
+                                                BiPredicate<Item, String> matcher) {
+        int remaining = amount;
+        int minChunkX = kingdom.getMinX() >> 4;
+        int maxChunkX = kingdom.getMaxX() >> 4;
+        int minChunkZ = kingdom.getMinZ() >> 4;
+        int maxChunkZ = kingdom.getMaxZ() >> 4;
+
+        for (int cx = minChunkX; cx <= maxChunkX && remaining > 0; cx++) {
+            for (int cz = minChunkZ; cz <= maxChunkZ && remaining > 0; cz++) {
+                if (!overworld.hasChunk(cx, cz)) continue;
+                var chunk = overworld.getChunk(cx, cz);
+                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    if (remaining <= 0) break;
+                    BlockPos pos = be.getBlockPos();
+                    if (!kingdom.contains(pos) || pos.getY() < kingdom.centerY - 2 || pos.getY() > kingdom.centerY + 30) {
+                        continue;
+                    }
+                    if (be instanceof Container container) {
+                        boolean changed = false;
+                        for (int i = 0; i < container.getContainerSize() && remaining > 0; i++) {
+                            ItemStack stack = container.getItem(i);
+                            if (stack.isEmpty()) continue;
+                            Item item = stack.getItem();
+                            String path = BuiltInRegistries.ITEM.getKey(item).getPath();
+                            if (matcher.test(item, path)) {
+                                int take = Math.min(remaining, stack.getCount());
+                                stack.shrink(take);
+                                remaining -= take;
+                                changed = true;
+                            }
+                        }
+                        if (changed) {
+                            be.setChanged();
+                        }
+                    }
+                }
+            }
+        }
+        return remaining;
+    }
+
+    private static boolean isOreOrMetal(Item item, String path) {
+        return item == Items.COAL || item == Items.CHARCOAL
+                || item == Items.IRON_INGOT || item == Items.GOLD_INGOT || item == Items.COPPER_INGOT
+                || item == Items.DIAMOND || item == Items.EMERALD || item == Items.REDSTONE || item == Items.LAPIS_LAZULI
+                || path.contains("_ore") || path.startsWith("raw_") || path.endsWith("_ingot");
+    }
+
+    private static boolean isWoodItem(Item item, String path) {
+        return item == Items.STICK
+                || path.endsWith("_log") || path.endsWith("_wood")
+                || path.endsWith("_planks") || path.endsWith("_stem");
+    }
+
+    // ==================== RECRUTAMENTO E PRODUCAO ====================
 
     private static void openRecruiterGui(ServerPlayer player, String recruiterRole) {
         int ores = countItem(player, Items.IRON_INGOT);
@@ -577,6 +791,9 @@ public class KingdomNpcManager {
         player.getInventory().setChanged();
         player.inventoryMenu.broadcastChanges();
     }
+
+    // ==================== ORDENS TATICAS DAS TROPAS ====================
+
     public static void executeTroopCommand(ServerLevel overworld, ServerPlayer general, String order, int groupSize) {
         KingdomManager manager = KingdomManager.get();
         if (manager == null) return;
@@ -629,7 +846,7 @@ public class KingdomNpcManager {
                     data.putInt("onekingdown_target_x", tx);
                     data.putInt("onekingdown_target_y", ty);
                     data.putInt("onekingdown_target_z", tz);
-                    moveGuardStepToward(overworld, guard, tx + 0.5, ty, tz + 0.5, 1.15);
+                    moveNpcStepToward(overworld, guard, tx + 0.5, ty, tz + 0.5, 1.15);
                 }
                 case "GOTO_GENERAL" -> {
                     double angle = (2 * Math.PI * i) / Math.max(1, selected.size());
@@ -639,17 +856,15 @@ public class KingdomNpcManager {
                     data.putInt("onekingdown_target_x", tx);
                     data.putInt("onekingdown_target_y", ty);
                     data.putInt("onekingdown_target_z", tz);
-                    moveGuardStepToward(overworld, guard, tx + 0.5, ty, tz + 0.5, 1.15);
+                    moveNpcStepToward(overworld, guard, tx + 0.5, ty, tz + 0.5, 1.15);
                 }
-                case "FOLLOW_GENERAL" -> {
-                    moveGuardStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.20);
-                }
+                case "FOLLOW_GENERAL" -> moveNpcStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.20);
                 case "SURROUND" -> {
                     int startPos = (int) Math.round((double) i * perimeter / Math.max(1, selected.size())) % perimeter;
                     data.putInt("onekingdown_patrol_pos", startPos);
                     int[] wp = getPerimeterPoint(kingdom, startPos);
                     int ty = findSafeStandingY(overworld, wp[0], kingdom.centerY, wp[1]);
-                    moveGuardStepToward(overworld, guard, wp[0] + 0.5, ty, wp[1] + 0.5, 1.10);
+                    moveNpcStepToward(overworld, guard, wp[0] + 0.5, ty, wp[1] + 0.5, 1.10);
                 }
                 default -> {
                     return;
@@ -657,15 +872,19 @@ public class KingdomNpcManager {
             }
         }
 
-        String orderLabel = switch (order) {
-            case "KING" -> "escoltar o Rei";
-            case "GOTO_GENERAL" -> "ir ate a posicao do General";
-            case "FOLLOW_GENERAL" -> "seguir o General continuamente";
-            case "SURROUND" -> "patrulhar ao redor do reino";
-            default -> order;
+        String commandSpeech = switch (order) {
+            case "KING" -> "Guardas, recuem e protejam o Rei imediatamente!";
+            case "GOTO_GENERAL" -> "Tropas, avancem para a posição do General e ataquem o inimigo!";
+            case "FOLLOW_GENERAL" -> "Escolta real, sigam o General e ataquem os inimigos!";
+            case "SURROUND" -> "Sentinelas, cerquem o perímetro e defendam o reino!";
+            default -> "Ataquem o inimigo!";
         };
-        general.sendSystemMessage(Component.literal(
-                "§9[Tropas] Ordem enviada para §f" + selected.size() + " guarda(s)§9: " + orderLabel + "."
+
+        PacketDistributor.sendToPlayer(general, KingDialoguePayload.of(
+                KingDialoguePose.COMMAND,
+                "ORDEM REAL! (" + selected.size() + " tropas)",
+                commandSpeech,
+                80
         ));
     }
 
@@ -687,7 +906,6 @@ public class KingdomNpcManager {
                         && ownerId.equals(ent.getPersistentData().getString(TAG_OWNER).orElse(""))
                         && ROLE_GUARD_UNIT.equals(ent.getPersistentData().getString(TAG_ROLE).orElse("")))) {
             Mob guard = (Mob) e;
-            // Se estiver em combate com um monstro, nao interrompe o combate
             if (guard.getTarget() != null && guard.getTarget().isAlive()) continue;
 
             CompoundTag data = guard.getPersistentData();
@@ -698,7 +916,7 @@ public class KingdomNpcManager {
                 case "FOLLOW_GENERAL" -> {
                     double distSq = guard.distanceToSqr(general);
                     if (distSq > 4.0 * 4.0) {
-                        moveGuardStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.20);
+                        moveNpcStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.20);
                     }
                 }
                 case "SURROUND" -> {
@@ -706,21 +924,20 @@ public class KingdomNpcManager {
                     int[] wp = getPerimeterPoint(kingdom, posOnPerimeter);
                     int ty = findSafeStandingY(overworld, wp[0], kingdom.centerY, wp[1]);
 
-                    // Quando chega perto do ponto atual, avanca 12 blocos ao redor do perimetro
                     if (guard.distanceToSqr(wp[0] + 0.5, ty, wp[1] + 0.5) <= 4.5 * 4.5) {
                         posOnPerimeter = (posOnPerimeter + 12) % perimeter;
                         data.putInt("onekingdown_patrol_pos", posOnPerimeter);
                         wp = getPerimeterPoint(kingdom, posOnPerimeter);
                         ty = findSafeStandingY(overworld, wp[0], kingdom.centerY, wp[1]);
                     }
-                    moveGuardStepToward(overworld, guard, wp[0] + 0.5, ty, wp[1] + 0.5, 1.10);
+                    moveNpcStepToward(overworld, guard, wp[0] + 0.5, ty, wp[1] + 0.5, 1.10);
                 }
                 case "KING", "GOTO_GENERAL" -> {
                     int tx = data.getInt("onekingdown_target_x").orElse(kingdom.centerX);
                     int ty = data.getInt("onekingdown_target_y").orElse(kingdom.centerY);
                     int tz = data.getInt("onekingdown_target_z").orElse(kingdom.centerZ);
                     if (guard.distanceToSqr(tx + 0.5, ty, tz + 0.5) > 3.5 * 3.5) {
-                        moveGuardStepToward(overworld, guard, tx + 0.5, ty, tz + 0.5, 1.15);
+                        moveNpcStepToward(overworld, guard, tx + 0.5, ty, tz + 0.5, 1.15);
                     }
                 }
             }
@@ -750,19 +967,19 @@ public class KingdomNpcManager {
     /**
      * Caminha em passos de ate 20 blocos para que o pathfinding vanilla funcione em longas distancias sem teleporte.
      */
-    private static void moveGuardStepToward(ServerLevel level, Mob guard, double tx, double ty, double tz, double speed) {
-        double dx = tx - guard.getX();
-        double dz = tz - guard.getZ();
+    public static void moveNpcStepToward(ServerLevel level, Mob npc, double tx, double ty, double tz, double speed) {
+        double dx = tx - npc.getX();
+        double dz = tz - npc.getZ();
         double dist = Math.hypot(dx, dz);
 
         if (dist > 20.0) {
             double ratio = 20.0 / dist;
-            int stepX = (int) Math.round(guard.getX() + dx * ratio);
-            int stepZ = (int) Math.round(guard.getZ() + dz * ratio);
-            int stepY = findSafeStandingY(level, stepX, guard.getBlockY() - 3, stepZ);
-            guard.getNavigation().moveTo(stepX + 0.5, stepY, stepZ + 0.5, speed);
+            int stepX = (int) Math.round(npc.getX() + dx * ratio);
+            int stepZ = (int) Math.round(npc.getZ() + dz * ratio);
+            int stepY = findSafeStandingY(level, stepX, npc.getBlockY() - 3, stepZ);
+            npc.getNavigation().moveTo(stepX + 0.5, stepY, stepZ + 0.5, speed);
         } else {
-            guard.getNavigation().moveTo(tx, ty, tz, speed);
+            npc.getNavigation().moveTo(tx, ty, tz, speed);
         }
     }
 }

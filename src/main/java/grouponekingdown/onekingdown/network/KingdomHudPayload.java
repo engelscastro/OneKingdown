@@ -8,7 +8,6 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
-import grouponekingdown.onekingdown.network.TroopCommandPayload;
 
 public record KingdomHudPayload(
         int ores,
@@ -68,6 +67,11 @@ public record KingdomHudPayload(
         PayloadRegistrar registrar = event.registrar("1");
         registrar.playToClient(TYPE, STREAM_CODEC, (payload, context) -> clientState = payload);
         registrar.playToClient(
+                KingDialoguePayload.TYPE,
+                KingDialoguePayload.STREAM_CODEC,
+                KingDialoguePayload::handleOnClient
+        );
+        registrar.playToClient(
                 OpenRecruiterPayload.TYPE,
                 OpenRecruiterPayload.STREAM_CODEC,
                 OpenRecruiterPayload::handleOnClient
@@ -113,5 +117,4 @@ public record KingdomHudPayload(
                 TroopCommandPayload::handleOnServer
         );
     }
-
 }

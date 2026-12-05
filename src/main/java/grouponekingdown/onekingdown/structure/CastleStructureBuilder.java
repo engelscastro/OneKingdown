@@ -4,11 +4,9 @@ import com.mojang.logging.LogUtils;
 import grouponekingdown.onekingdown.Onekingdown;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
-import net.minecraft.core.QuartPos;
 import net.minecraft.core.Vec3i;
-import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -20,8 +18,6 @@ import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
@@ -29,25 +25,54 @@ import net.minecraft.world.phys.AABB;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 public class CastleStructureBuilder {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int FAST_BLOCK_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
+    private static final int CASTLE_CLEAR_RADIUS = 16;
+    private static final int BARRACKS_CLEAR_RADIUS = 10;
+    private static final int MINE_CLEAR_RADIUS = 10;
+    private static final int FARM_CLEAR_RADIUS = 13;
+
+    public record BiomePalette(
+            String biomePath,
+            String displayName,
+            Block surfaceBlock,
+            Block subSurfaceBlock,
+            Block borderBlock,
+            Block pathBlock,
+            Block planksBlock,
+            Block logBlock,
+            Block slabBlock,
+            Block fenceBlock,
+            Block stoneAccentBlock
+    ) {}
+
     public static void buildOrUpgradeCastle(ServerLevel level, KingdomData.Kingdom kingdom) {
         int tier = kingdom.currentTier;
-        KingdomTheme theme = kingdom.getTheme();
+        BiomePalette palette = resolveBiomePalette(level, kingdom.centerX, kingdom.centerY, kingdom.centerZ, kingdom.sideSize);
 
-        // 1. Preservar itens separados por setor antes da reconstrucao
-        List<ItemStack> savedFarmItems = collectAndClearArea(level, kingdom.getFarmPos(), 18);
-        List<ItemStack> savedMineItems = collectAndClearArea(level, kingdom.getMinePos(), 18);
-        List<ItemStack> savedBarracksItems = collectAndClearArea(level, kingdom.getBarracksPos(), 18);
-        List<ItemStack> savedCastleItems = collectAndClearContainers(level, kingdom);
+        // 1. Preservar itens apenas das 4 construcoes originais (sem mexer nos baus das construcoes do jogador)
+        List<ItemStack> savedFarmItems = collectAndClearArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS);
+        List<ItemStack> savedMineItems = collectAndClearArea(level, kingdom.getMinePos(), MINE_CLEAR_RADIUS);
+        List<ItemStack> savedBarracksItems = collectAndClearArea(level, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS);
+        List<ItemStack> savedCastleItems = collectAndClearArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS);
 
-        // 2. Nivelar e limpar a plataforma completa do reino com o terreno escolhido
-        prepareTerritoryPlatform(level, kingdom, theme);
+        // 2. Terraplanagem completa apenas na criacao (Tier 1); nos upgrades limpa so o espaco das 4 construcoes base
+        if (tier <= 1) {
+            prepareTerritoryPlatform(level, kingdom, palette);
+        } else {
+            clearStructureFootprint(level, kingdom, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS, 30, palette);
+            clearStructureFootprint(level, kingdom, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS, 20, palette);
+            clearStructureFootprint(level, kingdom, kingdom.getMinePos(), MINE_CLEAR_RADIUS, 20, palette);
+            clearStructureFootprint(level, kingdom, kingdom.getFarmPos(), FARM_CLEAR_RADIUS, 24, palette);
+        }
 
         // 3. Construir Castelo no centro + Quartel (Leste) + Mina (Oeste) + Plantacao (Norte)
         String castleNbt = getCastleNbtForTier(tier);
@@ -56,17 +81,17 @@ public class CastleStructureBuilder {
             placedCastle = tryPlaceNbt(level, "castle_tier_" + tier, kingdom.getCenterPos());
         }
         if (!placedCastle) {
-            buildProceduralCastle(level, kingdom, tier);
+            buildProceduralCastle(level, kingdom, tier, palette);
         } else {
-            clearContainersInArea(level, kingdom.getCenterPos(), 20);
+            clearContainersInArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS);
         }
 
         if (!tryPlaceNbt(level, "barracks_tier_" + tier, kingdom.getBarracksPos())) {
-            buildProceduralBarracks(level, kingdom.getBarracksPos(), tier);
+            buildProceduralBarracks(level, kingdom.getBarracksPos(), tier, palette);
         }
 
         if (!tryPlaceNbt(level, "mine_tier_" + tier, kingdom.getMinePos())) {
-            buildProceduralMine(level, kingdom.getMinePos(), tier);
+            buildProceduralMine(level, kingdom.getMinePos(), tier, palette);
         }
 
         BlockPos farmChestPos = null;
@@ -77,14 +102,14 @@ public class CastleStructureBuilder {
             farmSize = tryPlaceNbtWithSize(level, "farm_tier_" + tier, kingdom.getFarmPos(), Rotation.NONE);
         }
         if (farmSize == null) {
-            buildProceduralFarm(level, kingdom.getFarmPos(), tier);
+            buildProceduralFarm(level, kingdom.getFarmPos(), tier, palette);
         } else {
-            clearContainersInArea(level, kingdom.getFarmPos(), 18);
-            farmChestPos = placeChestNextToNbt(level, kingdom.getFarmPos(), farmSize, theme);
+            clearContainersInArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS);
+            farmChestPos = placeChestNextToNbt(level, kingdom.getFarmPos(), farmSize, palette);
         }
 
-        // 4. Caminhos tematicos ligando o Castelo as construcoes
-        buildConnectingPaths(level, kingdom, theme);
+        // 4. Caminhos adaptados ao bioma ligando o Castelo as construcoes (so substitui blocos de superficie livres)
+        buildConnectingPaths(level, kingdom, palette);
 
         // 5. Estandartes (bandeiras) com a cor do reino
         placeKingdomBanners(level, kingdom);
@@ -98,21 +123,371 @@ public class CastleStructureBuilder {
                 be.setChanged();
             }
         } else {
-            restoreItemsToArea(level, kingdom.getFarmPos(), 18, savedFarmItems);
+            restoreItemsToArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS, savedFarmItems);
         }
 
-        restoreItemsToArea(level, kingdom.getMinePos(), 18, savedMineItems);
-        restoreItemsToArea(level, kingdom.getBarracksPos(), 18, savedBarracksItems);
+        restoreItemsToArea(level, kingdom.getMinePos(), MINE_CLEAR_RADIUS, savedMineItems);
+        restoreItemsToArea(level, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS, savedBarracksItems);
 
         savedCastleItems.addAll(savedFarmItems);
         savedCastleItems.addAll(savedMineItems);
         savedCastleItems.addAll(savedBarracksItems);
-        restoreItemsToArea(level, kingdom.getCenterPos(), 20, savedCastleItems);
+        restoreItemsToArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS, savedCastleItems);
 
         restoreFallbackChests(level, kingdom, savedCastleItems);
 
-        // 7. Garante que nenhum item solto ficou no chao apos posicionar NBTs e caminhos
-        clearDroppedItems(level, kingdom);
+        // 7. Limpa itens soltos apenas nas areas modificadas
+        if (tier <= 1) {
+            clearDroppedItems(level, kingdom);
+        } else {
+            clearDroppedItemsInArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS + 2);
+            clearDroppedItemsInArea(level, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS + 2);
+            clearDroppedItemsInArea(level, kingdom.getMinePos(), MINE_CLEAR_RADIUS + 2);
+            clearDroppedItemsInArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS + 2);
+        }
+    }
+
+    /**
+     * Limpa e renivela somente o espaco de uma construcao especifica durante upgrades de Tier,
+     * mantendo intactos a muralha da cidade e tudo que o jogador ou o Construtor ergueram no resto do reino.
+     */
+    private static void clearStructureFootprint(ServerLevel level, KingdomData.Kingdom kingdom,
+                                                BlockPos center, int radius, int clearHeight, BiomePalette palette) {
+        int safeMinX = kingdom.getMinX() + 3;
+        int safeMaxX = kingdom.getMaxX() - 3;
+        int safeMinZ = kingdom.getMinZ() + 3;
+        int safeMaxZ = kingdom.getMaxZ() - 3;
+
+        int minX = Math.max(safeMinX, center.getX() - radius);
+        int maxX = Math.min(safeMaxX, center.getX() + radius);
+        int minZ = Math.max(safeMinZ, center.getZ() - radius);
+        int maxZ = Math.min(safeMaxZ, center.getZ() + radius);
+        int baseY = kingdom.centerY;
+
+        BlockState airState = Blocks.AIR.defaultBlockState();
+        BlockState surfaceState = palette.surfaceBlock().defaultBlockState();
+        BlockState subSurfaceState = palette.subSurfaceBlock().defaultBlockState();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                level.getChunk(x >> 4, z >> 4);
+                for (int y = baseY + clearHeight; y >= baseY + 1; y--) {
+                    pos.set(x, y, z);
+                    if (!level.getBlockState(pos).isAir()) {
+                        level.setBlock(pos, airState, FAST_BLOCK_FLAGS);
+                    }
+                }
+                pos.set(x, baseY, z);
+                level.setBlock(pos, surfaceState, FAST_BLOCK_FLAGS);
+
+                pos.set(x, baseY - 1, z);
+                BlockState below = level.getBlockState(pos);
+                if (below.isAir() || !below.getFluidState().isEmpty() || below.canBeReplaced()) {
+                    level.setBlock(pos, subSurfaceState, FAST_BLOCK_FLAGS);
+                }
+            }
+        }
+    }
+
+    private static void clearDroppedItemsInArea(ServerLevel level, BlockPos center, int radius) {
+        AABB box = new AABB(
+                center.getX() - radius, center.getY() - 4, center.getZ() - radius,
+                center.getX() + radius + 1, center.getY() + 36, center.getZ() + radius + 1
+        );
+        for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, box)) {
+            item.discard();
+        }
+    }
+
+    /**
+     * Resolve dinamicamente a paleta de blocos do reino a partir do bioma real e do solo natural ao redor.
+     */
+    public static BiomePalette resolveBiomePalette(ServerLevel level, int centerX, int centerY, int centerZ, int sideSize) {
+        BlockPos centerPos = new BlockPos(centerX, centerY, centerZ);
+        Holder<Biome> biomeHolder = level.getBiome(centerPos);
+        String fullId = biomeHolder.getRegisteredName().toLowerCase(Locale.ROOT);
+        String biomePath = fullId.contains(":") ? fullId.substring(fullId.indexOf(':') + 1) : fullId;
+
+        Block defaultSurface = Blocks.GRASS_BLOCK;
+        Block defaultSubSurface = Blocks.DIRT;
+        Block borderBlock = Blocks.STONE_BRICKS;
+        Block pathBlock = Blocks.DIRT_PATH;
+        Block planksBlock = Blocks.OAK_PLANKS;
+        Block logBlock = Blocks.OAK_LOG;
+        Block slabBlock = Blocks.OAK_SLAB;
+        Block fenceBlock = Blocks.OAK_FENCE;
+        Block stoneAccentBlock = Blocks.COBBLESTONE;
+
+        if (biomePath.contains("badlands")) {
+            defaultSurface = Blocks.RED_SAND;
+            defaultSubSurface = Blocks.TERRACOTTA;
+            borderBlock = Blocks.CHISELED_RED_SANDSTONE;
+            pathBlock = Blocks.PACKED_MUD;
+            planksBlock = Blocks.ACACIA_PLANKS;
+            logBlock = Blocks.ACACIA_LOG;
+            slabBlock = Blocks.ACACIA_SLAB;
+            fenceBlock = Blocks.ACACIA_FENCE;
+            stoneAccentBlock = Blocks.RED_SANDSTONE;
+        } else if (biomePath.contains("desert") || biomePath.contains("beach")) {
+            defaultSurface = Blocks.SAND;
+            defaultSubSurface = Blocks.SANDSTONE;
+            borderBlock = Blocks.CHISELED_SANDSTONE;
+            pathBlock = Blocks.SMOOTH_SANDSTONE;
+            planksBlock = Blocks.BIRCH_PLANKS;
+            logBlock = Blocks.BIRCH_LOG;
+            slabBlock = Blocks.SANDSTONE_SLAB;
+            fenceBlock = Blocks.BIRCH_FENCE;
+            stoneAccentBlock = Blocks.SANDSTONE;
+        } else if (biomePath.contains("snow") || biomePath.contains("ice") || biomePath.contains("frozen")
+                || biomePath.contains("grove") || biomePath.contains("jagged_peaks") || biomePath.contains("frozen_peaks")) {
+            defaultSurface = Blocks.SNOW_BLOCK;
+            defaultSubSurface = Blocks.DIRT;
+            borderBlock = Blocks.DEEPSLATE_BRICKS;
+            pathBlock = Blocks.PACKED_ICE;
+            planksBlock = Blocks.SPRUCE_PLANKS;
+            logBlock = Blocks.SPRUCE_LOG;
+            slabBlock = Blocks.SPRUCE_SLAB;
+            fenceBlock = Blocks.SPRUCE_FENCE;
+            stoneAccentBlock = Blocks.COBBLED_DEEPSLATE;
+        } else if (biomePath.contains("taiga") || biomePath.contains("old_growth_pine")
+                || biomePath.contains("old_growth_spruce")) {
+            defaultSurface = Blocks.PODZOL;
+            defaultSubSurface = Blocks.COARSE_DIRT;
+            borderBlock = Blocks.MOSSY_STONE_BRICKS;
+            pathBlock = Blocks.COARSE_DIRT;
+            planksBlock = Blocks.SPRUCE_PLANKS;
+            logBlock = Blocks.SPRUCE_LOG;
+            slabBlock = Blocks.SPRUCE_SLAB;
+            fenceBlock = Blocks.SPRUCE_FENCE;
+            stoneAccentBlock = Blocks.MOSSY_COBBLESTONE;
+        } else if (biomePath.contains("cherry")) {
+            planksBlock = resolveBlock("cherry_planks", Blocks.BIRCH_PLANKS);
+            logBlock = resolveBlock("cherry_log", Blocks.BIRCH_LOG);
+            slabBlock = resolveBlock("cherry_slab", Blocks.BIRCH_SLAB);
+            fenceBlock = resolveBlock("cherry_fence", Blocks.BIRCH_FENCE);
+        } else if (biomePath.contains("pale_garden")) {
+            borderBlock = Blocks.MOSSY_STONE_BRICKS;
+            pathBlock = Blocks.GRAVEL;
+            planksBlock = resolveBlock("pale_oak_planks", Blocks.DARK_OAK_PLANKS);
+            logBlock = resolveBlock("pale_oak_log", Blocks.DARK_OAK_LOG);
+            slabBlock = resolveBlock("pale_oak_slab", Blocks.DARK_OAK_SLAB);
+            fenceBlock = resolveBlock("pale_oak_fence", Blocks.DARK_OAK_FENCE);
+            stoneAccentBlock = Blocks.MOSSY_COBBLESTONE;
+        } else if (biomePath.contains("dark_forest")) {
+            borderBlock = Blocks.MOSSY_STONE_BRICKS;
+            pathBlock = Blocks.COARSE_DIRT;
+            planksBlock = Blocks.DARK_OAK_PLANKS;
+            logBlock = Blocks.DARK_OAK_LOG;
+            slabBlock = Blocks.DARK_OAK_SLAB;
+            fenceBlock = Blocks.DARK_OAK_FENCE;
+        } else if (biomePath.contains("birch")) {
+            planksBlock = Blocks.BIRCH_PLANKS;
+            logBlock = Blocks.BIRCH_LOG;
+            slabBlock = Blocks.BIRCH_SLAB;
+            fenceBlock = Blocks.BIRCH_FENCE;
+        } else if (biomePath.contains("savanna")) {
+            defaultSubSurface = Blocks.COARSE_DIRT;
+            planksBlock = Blocks.ACACIA_PLANKS;
+            logBlock = Blocks.ACACIA_LOG;
+            slabBlock = Blocks.ACACIA_SLAB;
+            fenceBlock = Blocks.ACACIA_FENCE;
+        } else if (biomePath.contains("jungle") || biomePath.contains("bamboo")) {
+            borderBlock = Blocks.MOSSY_COBBLESTONE;
+            pathBlock = Blocks.PACKED_MUD;
+            planksBlock = Blocks.JUNGLE_PLANKS;
+            logBlock = Blocks.JUNGLE_LOG;
+            slabBlock = Blocks.JUNGLE_SLAB;
+            fenceBlock = Blocks.JUNGLE_FENCE;
+            stoneAccentBlock = Blocks.MOSSY_COBBLESTONE;
+        } else if (biomePath.contains("mangrove")) {
+            defaultSurface = Blocks.MUD;
+            defaultSubSurface = Blocks.MUD;
+            borderBlock = Blocks.MUD_BRICKS;
+            pathBlock = Blocks.PACKED_MUD;
+            planksBlock = resolveBlock("mangrove_planks", Blocks.DARK_OAK_PLANKS);
+            logBlock = resolveBlock("mangrove_log", Blocks.DARK_OAK_LOG);
+            slabBlock = resolveBlock("mangrove_slab", Blocks.DARK_OAK_SLAB);
+            fenceBlock = resolveBlock("mangrove_fence", Blocks.DARK_OAK_FENCE);
+            stoneAccentBlock = Blocks.MUD_BRICKS;
+        } else if (biomePath.contains("swamp")) {
+            defaultSubSurface = Blocks.MUD;
+            borderBlock = Blocks.MUD_BRICKS;
+            pathBlock = Blocks.PACKED_MUD;
+            stoneAccentBlock = Blocks.MOSSY_COBBLESTONE;
+        } else if (biomePath.contains("mushroom")) {
+            defaultSurface = Blocks.MYCELIUM;
+            borderBlock = Blocks.MOSSY_STONE_BRICKS;
+            pathBlock = Blocks.COARSE_DIRT;
+            planksBlock = Blocks.DARK_OAK_PLANKS;
+            logBlock = Blocks.DARK_OAK_LOG;
+            slabBlock = Blocks.DARK_OAK_SLAB;
+            fenceBlock = Blocks.DARK_OAK_FENCE;
+        } else if (biomePath.contains("stony") || biomePath.contains("windswept_gravelly")) {
+            defaultSurface = Blocks.STONE;
+            defaultSubSurface = Blocks.STONE;
+            pathBlock = Blocks.GRAVEL;
+            planksBlock = Blocks.SPRUCE_PLANKS;
+            logBlock = Blocks.SPRUCE_LOG;
+            slabBlock = Blocks.SPRUCE_SLAB;
+            fenceBlock = Blocks.SPRUCE_FENCE;
+        } else if (biomePath.contains("basalt") || biomePath.contains("nether") || biomePath.contains("crimson")
+                || biomePath.contains("warped") || biomePath.contains("soul_sand")) {
+            defaultSurface = Blocks.BLACKSTONE;
+            defaultSubSurface = Blocks.BASALT;
+            borderBlock = Blocks.POLISHED_BLACKSTONE_BRICKS;
+            pathBlock = Blocks.POLISHED_BASALT;
+            planksBlock = Blocks.CRIMSON_PLANKS;
+            logBlock = Blocks.CRIMSON_STEM;
+            slabBlock = Blocks.CRIMSON_SLAB;
+            fenceBlock = Blocks.CRIMSON_FENCE;
+            stoneAccentBlock = Blocks.BLACKSTONE;
+        }
+
+        boolean allowMudAsTerrain = biomePath.contains("mangrove") || biomePath.contains("swamp");
+        Block[] sampled = sampleNaturalGroundAroundPerimeter(level, centerX, centerZ, sideSize, allowMudAsTerrain);
+        Block finalSurface = sampled[0] != null ? sampled[0] : defaultSurface;
+        Block finalSubSurface = sampled[1] != null ? sampled[1] : defaultSubSurface;
+
+        return new BiomePalette(
+                biomePath,
+                formatBiomeDisplayName(biomePath),
+                finalSurface,
+                finalSubSurface,
+                borderBlock,
+                pathBlock,
+                planksBlock,
+                logBlock,
+                slabBlock,
+                fenceBlock,
+                stoneAccentBlock
+        );
+    }
+
+    /**
+     * Amostra o solo natural ao redor do perimetro externo do reino para identificar
+     * o terreno predominante do bioma mesmo durante upgrades de tier.
+     */
+    private static Block[] sampleNaturalGroundAroundPerimeter(ServerLevel level, int centerX, int centerZ,
+                                                              int sideSize, boolean allowMudAsTerrain) {
+        Map<Block, Integer> surfaceCounts = new HashMap<>();
+        Map<Block, Integer> subCounts = new HashMap<>();
+
+        int half = Math.max(16, sideSize / 2);
+        int[] radii = {half + 6, half + 14};
+
+        for (int r : radii) {
+            for (int i = 0; i < 8; i++) {
+                double angle = (Math.PI * 2.0 * i) / 8.0;
+                int x = centerX + (int) Math.round(Math.cos(angle) * r);
+                int z = centerZ + (int) Math.round(Math.sin(angle) * r);
+                level.getChunk(x >> 4, z >> 4);
+                int topY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+
+                BlockPos pos = new BlockPos(x, topY - 1, z);
+                for (int step = 0; step < 6 && pos.getY() > level.getMinY(); step++) {
+                    BlockState st = level.getBlockState(pos);
+                    if (isValidNaturalTerrainBlock(level, pos, st, allowMudAsTerrain)) {
+                        surfaceCounts.merge(st.getBlock(), 1, Integer::sum);
+                        BlockPos belowPos = pos.below();
+                        BlockState belowSt = level.getBlockState(belowPos);
+                        if (isValidNaturalTerrainBlock(level, belowPos, belowSt, allowMudAsTerrain)) {
+                            subCounts.merge(belowSt.getBlock(), 1, Integer::sum);
+                        }
+                        break;
+                    }
+                    pos = pos.below();
+                }
+            }
+        }
+
+        return new Block[]{
+                mostFrequent(surfaceCounts),
+                mostFrequent(subCounts)
+        };
+    }
+
+    private static boolean isValidNaturalTerrainBlock(ServerLevel level, BlockPos pos, BlockState state, boolean allowMud) {
+        if (state.isAir() || !state.getFluidState().isEmpty() || state.canBeReplaced()) {
+            return false;
+        }
+        if (state.getCollisionShape(level, pos).isEmpty()) {
+            return false;
+        }
+        Block block = state.getBlock();
+        if (!allowMud && (block == Blocks.MUD || block == Blocks.PACKED_MUD)) {
+            return false;
+        }
+        String path = BuiltInRegistries.BLOCK.getKey(block).getPath();
+        return !path.contains("log")
+                && !path.contains("wood")
+                && !path.contains("leaves")
+                && !path.contains("planks")
+                && !path.contains("slab")
+                && !path.contains("stairs")
+                && !path.contains("fence")
+                && !path.contains("wall")
+                && !path.contains("bricks")
+                && !path.contains("cobblestone")
+                && !path.contains("mushroom_block")
+                && !path.equals("snow")
+                && !path.equals("ice")
+                && !path.equals("bedrock");
+    }
+
+    private static Block mostFrequent(Map<Block, Integer> counts) {
+        Block best = null;
+        int max = 0;
+        for (Map.Entry<Block, Integer> entry : counts.entrySet()) {
+            if (entry.getValue() > max) {
+                max = entry.getValue();
+                best = entry.getKey();
+            }
+        }
+        return best;
+    }
+
+    private static Block resolveBlock(String path, Block fallback) {
+        Block block = BuiltInRegistries.BLOCK.getValue(Identifier.fromNamespaceAndPath("minecraft", path));
+        return (block != null && block != Blocks.AIR) ? block : fallback;
+    }
+
+    public static String formatBiomeDisplayName(String biomePath) {
+        return switch (biomePath) {
+            case "plains" -> "Planície";
+            case "sunflower_plains" -> "Planície de Girassóis";
+            case "meadow" -> "Prado";
+            case "forest" -> "Floresta";
+            case "flower_forest" -> "Floresta de Flores";
+            case "birch_forest", "old_growth_birch_forest" -> "Floresta de Bétulas";
+            case "dark_forest" -> "Floresta Escura";
+            case "cherry_grove" -> "Bosque de Cerejeiras";
+            case "pale_garden" -> "Jardim Pálido";
+            case "taiga" -> "Taiga";
+            case "snowy_taiga" -> "Taiga Nevada";
+            case "old_growth_pine_taiga", "old_growth_spruce_taiga" -> "Taiga Antiga";
+            case "savanna", "savanna_plateau", "windswept_savanna" -> "Savana";
+            case "desert" -> "Deserto";
+            case "beach", "snowy_beach" -> "Praia";
+            case "stony_shore" -> "Costa Pedregosa";
+            case "badlands", "eroded_badlands", "wooded_badlands" -> "Terras Áridas";
+            case "jungle", "sparse_jungle", "bamboo_jungle" -> "Selva";
+            case "swamp" -> "Pântano";
+            case "mangrove_swamp" -> "Pântano de Mangue";
+            case "snowy_plains", "ice_spikes", "grove" -> "Planície Nevada";
+            case "mushroom_fields" -> "Ilha de Cogumelos";
+            case "windswept_hills", "windswept_forest", "windswept_gravelly_hills" -> "Colinas Ventosas";
+            default -> {
+                String[] parts = biomePath.split("_");
+                StringBuilder sb = new StringBuilder();
+                for (String p : parts) {
+                    if (p.isEmpty()) continue;
+                    if (!sb.isEmpty()) sb.append(' ');
+                    sb.append(Character.toUpperCase(p.charAt(0))).append(p.substring(1));
+                }
+                yield sb.isEmpty() ? "Terras Naturais" : sb.toString();
+            }
+        };
     }
 
     private static void placeKingdomBanners(ServerLevel level, KingdomData.Kingdom kingdom) {
@@ -178,11 +553,11 @@ public class CastleStructureBuilder {
         return null;
     }
 
-    private static BlockPos placeChestNextToNbt(ServerLevel level, BlockPos center, Vec3i size, KingdomTheme theme) {
+    private static BlockPos placeChestNextToNbt(ServerLevel level, BlockPos center, Vec3i size, BiomePalette palette) {
         int southEdgeZ = center.getZ() - (size.getZ() / 2) + size.getZ();
         BlockPos chestPos = new BlockPos(center.getX() + 2, center.getY() + 1, southEdgeZ);
 
-        level.setBlock(chestPos.below(), theme.surfaceBlock.defaultBlockState(), Block.UPDATE_ALL);
+        level.setBlock(chestPos.below(), palette.surfaceBlock().defaultBlockState(), Block.UPDATE_ALL);
         level.setBlock(chestPos.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
         level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), Block.UPDATE_ALL);
         return chestPos;
@@ -205,27 +580,6 @@ public class CastleStructureBuilder {
         List<ItemStack> items = new ArrayList<>();
         BlockPos min = center.offset(-radius, -2, -radius);
         BlockPos max = center.offset(radius, 25, radius);
-
-        for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
-            BlockEntity be = level.getBlockEntity(pos);
-            if (be instanceof Container container) {
-                for (int i = 0; i < container.getContainerSize(); i++) {
-                    ItemStack stack = container.getItem(i);
-                    if (!stack.isEmpty()) {
-                        items.add(stack.copy());
-                    }
-                }
-                container.clearContent();
-                be.setChanged();
-            }
-        }
-        return items;
-    }
-
-    private static List<ItemStack> collectAndClearContainers(ServerLevel level, KingdomData.Kingdom kingdom) {
-        List<ItemStack> items = new ArrayList<>();
-        BlockPos min = new BlockPos(kingdom.getMinX(), kingdom.centerY - 2, kingdom.getMinZ());
-        BlockPos max = new BlockPos(kingdom.getMaxX(), kingdom.centerY + 35, kingdom.getMaxZ());
 
         for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
             BlockEntity be = level.getBlockEntity(pos);
@@ -272,7 +626,7 @@ public class CastleStructureBuilder {
         }
     }
 
-    private static void prepareTerritoryPlatform(ServerLevel level, KingdomData.Kingdom kingdom, KingdomTheme theme) {
+    private static void prepareTerritoryPlatform(ServerLevel level, KingdomData.Kingdom kingdom, BiomePalette palette) {
         int minX = kingdom.getMinX();
         int maxX = kingdom.getMaxX();
         int minZ = kingdom.getMinZ();
@@ -280,9 +634,9 @@ public class CastleStructureBuilder {
         int baseY = kingdom.centerY;
         int minFillY = Math.max(level.getMinY(), baseY - 18);
 
-        BlockState subSurface = theme.subSurfaceBlock.defaultBlockState();
-        BlockState borderState = theme.borderBlock.defaultBlockState();
-        BlockState surfaceState = theme.surfaceBlock.defaultBlockState();
+        BlockState subSurface = palette.subSurfaceBlock().defaultBlockState();
+        BlockState borderState = palette.borderBlock().defaultBlockState();
+        BlockState surfaceState = palette.surfaceBlock().defaultBlockState();
         BlockState airState = Blocks.AIR.defaultBlockState();
 
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -315,7 +669,7 @@ public class CastleStructureBuilder {
                                 || !existing.getFluidState().isEmpty()
                                 || existing.canBeReplaced();
                         if (!needsFill) {
-                            break; // Encostou em terreno solido natural
+                            break;
                         }
                         level.setBlock(pos, subSurface, FAST_BLOCK_FLAGS);
                     }
@@ -323,7 +677,6 @@ public class CastleStructureBuilder {
             }
         }
 
-        // Remove qualquer semente, muda ou bloco que tenha dropado durante a limpeza
         clearDroppedItems(level, kingdom);
     }
 
@@ -337,7 +690,7 @@ public class CastleStructureBuilder {
         }
     }
 
-    private static void buildConnectingPaths(ServerLevel level, KingdomData.Kingdom kingdom, KingdomTheme theme) {
+    private static void buildConnectingPaths(ServerLevel level, KingdomData.Kingdom kingdom, BiomePalette palette) {
         int cx = kingdom.centerX;
         int cy = kingdom.centerY;
         int cz = kingdom.centerZ;
@@ -345,13 +698,13 @@ public class CastleStructureBuilder {
         int minPathX = Math.min(kingdom.getMinePos().getX(), cx);
         int maxPathX = Math.max(kingdom.getBarracksPos().getX(), cx);
         int minPathZ = Math.min(kingdom.getFarmPos().getZ(), cz);
-        BlockState pathState = theme.pathBlock.defaultBlockState();
+        BlockState pathState = palette.pathBlock().defaultBlockState();
 
         // Caminho Leste-Oeste (Mina <-> Castelo <-> Quartel)
         for (int x = minPathX; x <= maxPathX; x++) {
             for (int dz = -1; dz <= 1; dz++) {
                 BlockPos pos = new BlockPos(x, cy, cz + dz);
-                if (level.getBlockState(pos).is(theme.surfaceBlock)) {
+                if (level.getBlockState(pos).is(palette.surfaceBlock())) {
                     level.setBlock(pos, pathState, Block.UPDATE_ALL);
                 }
             }
@@ -360,35 +713,35 @@ public class CastleStructureBuilder {
         for (int z = minPathZ; z <= cz; z++) {
             for (int dx = -1; dx <= 1; dx++) {
                 BlockPos pos = new BlockPos(cx + dx, cy, z);
-                if (level.getBlockState(pos).is(theme.surfaceBlock)) {
+                if (level.getBlockState(pos).is(palette.surfaceBlock())) {
                     level.setBlock(pos, pathState, Block.UPDATE_ALL);
                 }
             }
         }
     }
 
-    private static void buildProceduralCastle(ServerLevel level, KingdomData.Kingdom kingdom, int tier) {
+    private static void buildProceduralCastle(ServerLevel level, KingdomData.Kingdom kingdom, int tier, BiomePalette palette) {
         int clampedTier = Math.min(tier, 4);
         int radius = 5 + (clampedTier * 2);
         int wallHeight = 3 + (clampedTier * 2);
 
         BlockState wallBlock = switch (clampedTier) {
-            case 1 -> Blocks.OAK_PLANKS.defaultBlockState();
-            case 2 -> Blocks.COBBLESTONE.defaultBlockState();
-            case 3 -> Blocks.STONE_BRICKS.defaultBlockState();
+            case 1 -> palette.planksBlock().defaultBlockState();
+            case 2 -> palette.stoneAccentBlock().defaultBlockState();
+            case 3 -> palette.borderBlock().defaultBlockState();
             default -> Blocks.DEEPSLATE_BRICKS.defaultBlockState();
         };
 
         BlockState pillarBlock = switch (clampedTier) {
-            case 1 -> Blocks.OAK_LOG.defaultBlockState();
-            case 2 -> Blocks.STONE_BRICKS.defaultBlockState();
+            case 1 -> palette.logBlock().defaultBlockState();
+            case 2 -> palette.borderBlock().defaultBlockState();
             case 3 -> Blocks.CHISELED_STONE_BRICKS.defaultBlockState();
             default -> Blocks.POLISHED_DEEPSLATE.defaultBlockState();
         };
 
         BlockState floorBlock = switch (clampedTier) {
-            case 1 -> Blocks.COBBLESTONE.defaultBlockState();
-            case 2 -> Blocks.STONE_BRICKS.defaultBlockState();
+            case 1 -> palette.stoneAccentBlock().defaultBlockState();
+            case 2 -> palette.borderBlock().defaultBlockState();
             default -> Blocks.POLISHED_ANDESITE.defaultBlockState();
         };
 
@@ -430,18 +783,19 @@ public class CastleStructureBuilder {
         level.setBlock(new BlockPos(cx + 2, cy + 1, cz - 2), Blocks.LANTERN.defaultBlockState(), Block.UPDATE_ALL);
     }
 
-    private static void buildProceduralBarracks(ServerLevel level, BlockPos center, int tier) {
+    private static void buildProceduralBarracks(ServerLevel level, BlockPos center, int tier, BiomePalette palette) {
         int cx = center.getX();
         int cy = center.getY();
         int cz = center.getZ();
         int r = 4;
 
-        BlockState wall = tier >= 2 ? Blocks.STONE_BRICKS.defaultBlockState() : Blocks.SPRUCE_PLANKS.defaultBlockState();
-        BlockState roof = Blocks.DARK_OAK_SLAB.defaultBlockState();
+        BlockState floor = palette.stoneAccentBlock().defaultBlockState();
+        BlockState wall = tier >= 2 ? palette.borderBlock().defaultBlockState() : palette.planksBlock().defaultBlockState();
+        BlockState roof = palette.slabBlock().defaultBlockState();
 
         for (int x = cx - r; x <= cx + r; x++) {
             for (int z = cz - r; z <= cz + r; z++) {
-                level.setBlock(new BlockPos(x, cy, z), Blocks.COBBLESTONE.defaultBlockState(), Block.UPDATE_ALL);
+                level.setBlock(new BlockPos(x, cy, z), floor, Block.UPDATE_ALL);
                 boolean edge = (x == cx - r || x == cx + r || z == cz - r || z == cz + r);
                 boolean entrance = (x == cx - r && Math.abs(z - cz) <= 1);
                 if (edge && !entrance) {
@@ -459,11 +813,14 @@ public class CastleStructureBuilder {
         level.setBlock(new BlockPos(cx, cy + 3, cz), Blocks.LANTERN.defaultBlockState(), Block.UPDATE_ALL);
     }
 
-    private static void buildProceduralMine(ServerLevel level, BlockPos center, int tier) {
+    private static void buildProceduralMine(ServerLevel level, BlockPos center, int tier, BiomePalette palette) {
         int cx = center.getX();
         int cy = center.getY();
         int cz = center.getZ();
         int r = 4;
+
+        BlockState fence = palette.fenceBlock().defaultBlockState();
+        BlockState beam = palette.planksBlock().defaultBlockState();
 
         for (int x = cx - r; x <= cx + r; x++) {
             for (int z = cz - r; z <= cz + r; z++) {
@@ -472,9 +829,9 @@ public class CastleStructureBuilder {
         }
 
         for (int z = cz - 2; z <= cz + 2; z++) {
-            level.setBlock(new BlockPos(cx - 2, cy + 1, z), Blocks.OAK_FENCE.defaultBlockState(), Block.UPDATE_ALL);
-            level.setBlock(new BlockPos(cx - 2, cy + 2, z), Blocks.OAK_FENCE.defaultBlockState(), Block.UPDATE_ALL);
-            level.setBlock(new BlockPos(cx - 2, cy + 3, z), Blocks.SPRUCE_PLANKS.defaultBlockState(), Block.UPDATE_ALL);
+            level.setBlock(new BlockPos(cx - 2, cy + 1, z), fence, Block.UPDATE_ALL);
+            level.setBlock(new BlockPos(cx - 2, cy + 2, z), fence, Block.UPDATE_ALL);
+            level.setBlock(new BlockPos(cx - 2, cy + 3, z), beam, Block.UPDATE_ALL);
         }
 
         level.setBlock(new BlockPos(cx - 3, cy + 1, cz - 1), Blocks.IRON_ORE.defaultBlockState(), Block.UPDATE_ALL);
@@ -486,20 +843,23 @@ public class CastleStructureBuilder {
         level.setBlock(new BlockPos(cx - 2, cy + 4, cz), Blocks.LANTERN.defaultBlockState(), Block.UPDATE_ALL);
     }
 
-    private static void buildProceduralFarm(ServerLevel level, BlockPos center, int tier) {
+    private static void buildProceduralFarm(ServerLevel level, BlockPos center, int tier, BiomePalette palette) {
         int cx = center.getX();
         int cy = center.getY();
         int cz = center.getZ();
         int r = 4;
+
+        BlockState borderGround = palette.surfaceBlock().defaultBlockState();
+        BlockState fence = palette.fenceBlock().defaultBlockState();
 
         for (int x = cx - r; x <= cx + r; x++) {
             for (int z = cz - r; z <= cz + r; z++) {
                 boolean border = (x == cx - r || x == cx + r || z == cz - r || z == cz + r);
                 boolean gate = (z == cz + r && Math.abs(x - cx) <= 1);
                 if (border) {
-                    level.setBlock(new BlockPos(x, cy, z), Blocks.GRASS_BLOCK.defaultBlockState(), Block.UPDATE_ALL);
+                    level.setBlock(new BlockPos(x, cy, z), borderGround, Block.UPDATE_ALL);
                     if (!gate) {
-                        level.setBlock(new BlockPos(x, cy + 1, z), Blocks.OAK_FENCE.defaultBlockState(), Block.UPDATE_ALL);
+                        level.setBlock(new BlockPos(x, cy + 1, z), fence, Block.UPDATE_ALL);
                     }
                 } else if (x == cx && z == cz) {
                     level.setBlock(new BlockPos(x, cy, z), Blocks.WATER.defaultBlockState(), Block.UPDATE_ALL);
@@ -521,150 +881,6 @@ public class CastleStructureBuilder {
                 container.setItem(i, remaining.remove(0));
             }
         }
-    }
-
-    public static void applyKingdomBiome(ServerLevel level, KingdomData.Kingdom kingdom) {
-        KingdomTheme theme = kingdom.getTheme();
-        String biomePath = switch (theme) {
-            case DESERT -> "desert";
-            case ICE -> "snowy_plains";
-            case TAIGA -> "taiga";
-            case VOLCANIC -> "basalt_deltas";
-            default -> "plains";
-        };
-
-        ResourceKey<Biome> biomeKey = ResourceKey.create(
-                Registries.BIOME,
-                Identifier.fromNamespaceAndPath("minecraft", biomePath)
-        );
-
-        Optional<Holder.Reference<Biome>> biomeOpt = level.registryAccess()
-                .lookupOrThrow(Registries.BIOME)
-                .get(biomeKey);
-        if (biomeOpt.isEmpty()) return;
-
-        Holder<Biome> targetBiome = biomeOpt.get();
-
-        // Raio otimizado alem das muralhas para borda natural sem travar a geracao
-        int extraRadius = 20;
-        int halfSize = kingdom.sideSize / 2;
-        int maxDist = halfSize + extraRadius;
-
-        int minX = kingdom.centerX - maxDist;
-        int maxX = kingdom.centerX + maxDist;
-        int minZ = kingdom.centerZ - maxDist;
-        int maxZ = kingdom.centerZ + maxDist;
-
-        int minChunkX = minX >> 4;
-        int maxChunkX = maxX >> 4;
-        int minChunkZ = minZ >> 4;
-        int maxChunkZ = maxZ >> 4;
-
-        List<ChunkAccess> updatedChunks = new ArrayList<>();
-
-        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
-            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
-                LevelChunk chunk = level.getChunk(cx, cz);
-                chunk.fillBiomesFromNoise((qx, qy, qz) -> {
-                    int bx = QuartPos.toBlock(qx);
-                    int bz = QuartPos.toBlock(qz);
-                    double dist = Math.hypot(bx - kingdom.centerX, bz - kingdom.centerZ);
-                    if (kingdom.contains(new BlockPos(bx, kingdom.centerY, bz)) || dist <= maxDist) {
-                        return targetBiome;
-                    }
-                    return chunk.getNoiseBiome(qx, qy, qz);
-                });
-
-                chunk.markUnsaved();
-                updatedChunks.add(chunk);
-            }
-        }
-
-        if (!updatedChunks.isEmpty()) {
-            level.getChunkSource().chunkMap.resendBiomesForChunks(updatedChunks);
-        }
-
-        // Transforma tambem os blocos da superficie ao redor do reino para combinar com o bioma
-        blendSurroundingTerrain(level, kingdom, theme, extraRadius);
-    }
-
-    private static void blendSurroundingTerrain(ServerLevel level, KingdomData.Kingdom kingdom, KingdomTheme theme, int extraRadius) {
-        int halfSize = kingdom.sideSize / 2;
-        int outerRadius = halfSize + extraRadius;
-        int minX = kingdom.centerX - outerRadius;
-        int maxX = kingdom.centerX + outerRadius;
-        int minZ = kingdom.centerZ - outerRadius;
-        int maxZ = kingdom.centerZ + outerRadius;
-
-        BlockState surface = theme.surfaceBlock.defaultBlockState();
-        BlockState subSurface = theme.subSurfaceBlock.defaultBlockState();
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-
-        for (int x = minX; x <= maxX; x++) {
-            for (int z = minZ; z <= maxZ; z++) {
-                pos.set(x, kingdom.centerY, z);
-                // Nao mexe no interior do reino (ja foi preparado pelo prepareTerritoryPlatform)
-                if (kingdom.contains(pos)) continue;
-
-                // Borda organica (ruido deterministico para nao ficar um circulo perfeito artificial)
-                double dx = x - kingdom.centerX;
-                double dz = z - kingdom.centerZ;
-                double dist = Math.hypot(dx, dz);
-                int jitter = ((x * 73856093 ^ z * 19349663) & 15) - 7;
-                if (dist > outerRadius + jitter) continue;
-
-                int topY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
-                if (topY <= level.getMinY() + 1) continue;
-
-                pos.set(x, topY, z);
-                BlockState current = level.getBlockState(pos);
-
-                // Se for agua no tema Gelo, congela a superficie
-                if (!level.getFluidState(pos).isEmpty()) {
-                    if (theme == KingdomTheme.ICE) {
-                        level.setBlock(pos, Blocks.ICE.defaultBlockState(), FAST_BLOCK_FLAGS);
-                    }
-                    continue;
-                }
-
-                // Nao sobrescreve estradas de barro ja construidas
-                if (current.is(Blocks.MUD) || current.is(Blocks.PACKED_MUD)) {
-                    continue;
-                }
-
-                // Troca blocos naturais de superficie pelo bloco do bioma do reino
-                if (isNaturalTerrainBlock(current)) {
-                    level.setBlock(pos, surface, FAST_BLOCK_FLAGS);
-                    pos.set(x, topY - 1, z);
-                    if (isNaturalTerrainBlock(level.getBlockState(pos))) {
-                        level.setBlock(pos, subSurface, FAST_BLOCK_FLAGS);
-                    }
-
-                    // Camada de neve fina em cima no tema Gelo
-                    if (theme == KingdomTheme.ICE) {
-                        pos.set(x, topY + 1, z);
-                        if (level.getBlockState(pos).isAir()) {
-                            level.setBlock(pos, Blocks.SNOW.defaultBlockState(), FAST_BLOCK_FLAGS);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private static boolean isNaturalTerrainBlock(BlockState state) {
-        return state.is(Blocks.GRASS_BLOCK)
-                || state.is(Blocks.DIRT)
-                || state.is(Blocks.COARSE_DIRT)
-                || state.is(Blocks.PODZOL)
-                || state.is(Blocks.SAND)
-                || state.is(Blocks.RED_SAND)
-                || state.is(Blocks.SANDSTONE)
-                || state.is(Blocks.SNOW_BLOCK)
-                || state.is(Blocks.STONE)
-                || state.is(Blocks.GRAVEL)
-                || state.is(Blocks.MYCELIUM)
-                || state.is(Blocks.TERRACOTTA);
     }
 
     public static void buildDirtRoadBetween(ServerLevel level, KingdomData.Kingdom from, KingdomData.Kingdom to) {
@@ -701,7 +917,6 @@ public class CastleStructureBuilder {
                 int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, rx, rz);
                 BlockPos roadPos = new BlockPos(rx, surfaceY - 1, rz);
 
-                // Se passar por agua ou vazio, cria base de barro compacto embaixo e barro em cima
                 if (!level.getFluidState(roadPos).isEmpty() || level.getBlockState(roadPos.below()).isAir()) {
                     level.setBlock(roadPos.below(), mudBase, FAST_BLOCK_FLAGS);
                 }
@@ -716,6 +931,7 @@ public class CastleStructureBuilder {
             }
         }
     }
+
     public static void buildDirtRoadToCenter(ServerLevel level, KingdomData.Kingdom from, int targetX, int targetZ) {
         int x0 = from.centerX;
         int z0 = from.centerZ;

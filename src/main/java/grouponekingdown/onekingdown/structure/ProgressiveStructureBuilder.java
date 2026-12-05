@@ -1,29 +1,77 @@
 package grouponekingdown.onekingdown.structure;
 
 import grouponekingdown.onekingdown.Onekingdown;
+import grouponekingdown.onekingdown.kingdom.CastleStructureBuilder;
+import grouponekingdown.onekingdown.kingdom.KingdomData;
+import grouponekingdown.onekingdown.kingdom.KingdomNpcManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 public class ProgressiveStructureBuilder {
 
     private static final List<ConstructionJob> ACTIVE_JOBS = new ArrayList<>();
+    private static final int MAX_APPROACH_TICKS = 100; // 5s max para o Construtor chegar antes de iniciar
 
-    public static boolean startConstruction(ServerLevel level, BuildableStructure structure, BlockPos center, Rotation rotation, ServerPlayer builder) {
+    private record BlockPlacement(BlockPos pos, BlockState state, int walkX, int walkZ) {}
+
+    public static boolean isBuildingWallFor(String ownerUuid) {
+        for (ConstructionJob job : ACTIVE_JOBS) {
+            if (job.isWallJob && ownerUuid.equals(job.kingdomOwnerUuid)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean startConstruction(ServerLevel level, KingdomData.Kingdom kingdom, BuildableStructure structure,
+                                            BlockPos center, Rotation rotation, ServerPlayer player) {
+        Mob builderNpc = KingdomNpcManager.getOrSpawnBuilder(level, kingdom);
+        UUID builderNpcUuid = builderNpc != null ? builderNpc.getUUID() : null;
+
+        if (structure.perimeterWall) {
+            List<BlockPlacement> placements = generateCityWallPlacements(level, kingdom);
+            if (placements.isEmpty()) return false;
+
+            int totalTicks = Math.max(40, structure.buildTimeSeconds * 20);
+            double blocksPerTick = Math.max(1.0, (double) placements.size() / totalTicks);
+
+            ACTIVE_JOBS.add(ConstructionJob.forWall(
+                    placements,
+                    kingdom,
+                    structure.displayName,
+                    player.getUUID(),
+                    builderNpcUuid,
+                    blocksPerTick
+            ));
+            return true;
+        }
+
         Identifier structureId = Identifier.fromNamespaceAndPath(Onekingdown.MODID, structure.nbtName);
         Optional<StructureTemplate> templateOpt = level.getStructureTemplateManager().get(structureId);
         if (templateOpt.isEmpty()) {
@@ -43,13 +91,15 @@ public class ProgressiveStructureBuilder {
         int totalTicks = Math.max(20, structure.buildTimeSeconds * 20);
         double ticksPerLayer = (double) totalTicks / totalLayers;
 
-        ACTIVE_JOBS.add(new ConstructionJob(
+        ACTIVE_JOBS.add(ConstructionJob.forNbt(
                 template,
                 size,
                 placeOrigin,
                 rotation,
+                kingdom,
                 structure.displayName,
-                builder.getUUID(),
+                player.getUUID(),
+                builderNpcUuid,
                 ticksPerLayer
         ));
         return true;
@@ -61,31 +111,168 @@ public class ProgressiveStructureBuilder {
         Iterator<ConstructionJob> it = ACTIVE_JOBS.iterator();
         while (it.hasNext()) {
             ConstructionJob job = it.next();
-            job.elapsedTicks++;
+            Mob builderNpc = resolveBuilderNpc(level, job);
 
-            int targetLayer = (int) Math.floor(job.elapsedTicks / job.ticksPerLayer);
-            while (job.nextLayer <= targetLayer && job.nextLayer < job.size.getY()) {
-                placeLayer(level, job, job.nextLayer);
-                job.nextLayer++;
-            }
-
-            if (job.nextLayer >= job.size.getY()) {
-                ServerPlayer player = level.getServer().getPlayerList().getPlayer(job.builderUuid);
-                if (player != null) {
-                    player.sendSystemMessage(Component.literal(
-                            "§a[General] Construcao de §e" + job.displayName + "§a concluida!"
-                    ));
+            if (job.isWallJob) {
+                if (tickWallJob(level, job, builderNpc)) {
+                    onJobCompleted(level, job, builderNpc);
+                    it.remove();
                 }
-                it.remove();
+            } else {
+                if (tickNbtJob(level, job, builderNpc)) {
+                    onJobCompleted(level, job, builderNpc);
+                    it.remove();
+                }
             }
         }
     }
 
-    private static void placeLayer(ServerLevel level, ConstructionJob job, int layerOffset) {
+    private static boolean tickWallJob(ServerLevel level, ConstructionJob job, Mob builderNpc) {
+        if (job.nextBlockIndex >= job.wallPlacements.size()) {
+            return true;
+        }
+
+        BlockPlacement current = job.wallPlacements.get(job.nextBlockIndex);
+
+        if (!job.builderArrived && builderNpc != null) {
+            job.approachTicks++;
+            int wy = KingdomNpcManager.findSafeStandingY(level, current.walkX(), job.kingdomCenterY - 2, current.walkZ());
+            if (job.approachTicks % 10 == 1) {
+                KingdomNpcManager.moveNpcStepToward(level, builderNpc, current.walkX() + 0.5, wy, current.walkZ() + 0.5, 1.25);
+            }
+            double distSq = builderNpc.distanceToSqr(current.walkX() + 0.5, wy, current.walkZ() + 0.5);
+            if (distSq <= 12.0 * 12.0 || job.approachTicks >= MAX_APPROACH_TICKS) {
+                if (distSq > 24.0 * 24.0) {
+                    builderNpc.teleportTo(current.walkX() + 0.5, wy, current.walkZ() + 0.5);
+                }
+                job.builderArrived = true;
+            } else {
+                return false;
+            }
+        }
+
+        job.elapsedTicks++;
+        int targetIndex = Math.min(job.wallPlacements.size(), (int) Math.ceil(job.elapsedTicks * job.blocksPerTick));
+
+        BlockPlacement lastPlaced = current;
+        while (job.nextBlockIndex < targetIndex) {
+            BlockPlacement bp = job.wallPlacements.get(job.nextBlockIndex);
+            level.getChunk(bp.pos().getX() >> 4, bp.pos().getZ() >> 4);
+            if (level.getBlockEntity(bp.pos()) == null) {
+                level.setBlock(bp.pos(), bp.state(), Block.UPDATE_ALL);
+            }
+            lastPlaced = bp;
+            job.nextBlockIndex++;
+        }
+
+        if (builderNpc != null) {
+            int wy = KingdomNpcManager.findSafeStandingY(level, lastPlaced.walkX(), job.kingdomCenterY - 2, lastPlaced.walkZ());
+            if (job.elapsedTicks % 8 == 0) {
+                double distSq = builderNpc.distanceToSqr(lastPlaced.walkX() + 0.5, wy, lastPlaced.walkZ() + 0.5);
+                if (distSq > 28.0 * 28.0) {
+                    builderNpc.teleportTo(lastPlaced.walkX() + 0.5, wy, lastPlaced.walkZ() + 0.5);
+                } else {
+                    KingdomNpcManager.moveNpcStepToward(level, builderNpc, lastPlaced.walkX() + 0.5, wy, lastPlaced.walkZ() + 0.5, 1.30);
+                }
+                builderNpc.getLookControl().setLookAt(
+                        lastPlaced.pos().getX() + 0.5,
+                        lastPlaced.pos().getY() + 0.5,
+                        lastPlaced.pos().getZ() + 0.5
+                );
+                builderNpc.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT);
+                level.playSound(null, lastPlaced.pos(), SoundEvents.STONE_PLACE, SoundSource.BLOCKS, 0.55f, 1.0f);
+            }
+        }
+
+        return job.nextBlockIndex >= job.wallPlacements.size();
+    }
+
+    private static boolean tickNbtJob(ServerLevel level, ConstructionJob job, Mob builderNpc) {
+        int workX = job.placeOrigin.getX() + (job.size.getX() / 2);
+        int workZ = job.placeOrigin.getZ() + job.size.getZ() + 2;
+        int workY = KingdomNpcManager.findSafeStandingY(level, workX, job.placeOrigin.getY() - 2, workZ);
+
+        if (!job.builderArrived && builderNpc != null) {
+            job.approachTicks++;
+            if (job.approachTicks % 10 == 1) {
+                KingdomNpcManager.moveNpcStepToward(level, builderNpc, workX + 0.5, workY, workZ + 0.5, 1.25);
+            }
+            double distSq = builderNpc.distanceToSqr(workX + 0.5, workY, workZ + 0.5);
+            if (distSq <= 12.0 * 12.0 || job.approachTicks >= MAX_APPROACH_TICKS) {
+                if (distSq > 24.0 * 24.0) {
+                    builderNpc.teleportTo(workX + 0.5, workY, workZ + 0.5);
+                }
+                job.builderArrived = true;
+            } else {
+                return false;
+            }
+        }
+
+        job.elapsedTicks++;
+
+        if (builderNpc != null && job.elapsedTicks % 10 == 0) {
+            double angle = (job.elapsedTicks * 0.06) % (Math.PI * 2.0);
+            int halfR = (Math.max(job.size.getX(), job.size.getZ()) / 2) + 2;
+            int orbitX = job.placeOrigin.getX() + (job.size.getX() / 2) + (int) Math.round(Math.cos(angle) * halfR);
+            int orbitZ = job.placeOrigin.getZ() + (job.size.getZ() / 2) + (int) Math.round(Math.sin(angle) * halfR);
+            int orbitY = KingdomNpcManager.findSafeStandingY(level, orbitX, job.placeOrigin.getY() - 2, orbitZ);
+            KingdomNpcManager.moveNpcStepToward(level, builderNpc, orbitX + 0.5, orbitY, orbitZ + 0.5, 1.15);
+            builderNpc.getLookControl().setLookAt(
+                    job.placeOrigin.getX() + (job.size.getX() / 2.0),
+                    job.placeOrigin.getY() + job.nextLayer + 0.5,
+                    job.placeOrigin.getZ() + (job.size.getZ() / 2.0)
+            );
+            builderNpc.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT);
+        }
+
+        int targetLayer = (int) Math.floor(job.elapsedTicks / job.ticksPerLayer);
+        while (job.nextLayer <= targetLayer && job.nextLayer < job.size.getY()) {
+            placeNbtLayer(level, job, job.nextLayer);
+            level.playSound(
+                    null,
+                    new BlockPos(job.placeOrigin.getX() + job.size.getX() / 2, job.placeOrigin.getY() + job.nextLayer, job.placeOrigin.getZ() + job.size.getZ() / 2),
+                    SoundEvents.STONE_PLACE,
+                    SoundSource.BLOCKS,
+                    0.7f,
+                    1.0f
+            );
+            job.nextLayer++;
+        }
+
+        return job.nextLayer >= job.size.getY();
+    }
+
+    private static void onJobCompleted(ServerLevel level, ConstructionJob job, Mob builderNpc) {
+        if (builderNpc != null) {
+            int homeX = job.kingdomCenterX + 3;
+            int homeZ = job.kingdomCenterZ + 2;
+            int homeY = KingdomNpcManager.findSafeStandingY(level, homeX, job.kingdomCenterY - 2, homeZ);
+            KingdomNpcManager.moveNpcStepToward(level, builderNpc, homeX + 0.5, homeY, homeZ + 0.5, 1.10);
+        }
+
+        ServerPlayer player = level.getServer().getPlayerList().getPlayer(job.ownerPlayerUuid);
+        if (player != null) {
+            player.sendSystemMessage(Component.literal(
+                    "§a[Construtor] Obra de §e" + job.displayName + "§a concluida!"
+            ));
+        }
+    }
+
+    private static Mob resolveBuilderNpc(ServerLevel level, ConstructionJob job) {
+        if (job.builderNpcUuid != null) {
+            Entity e = level.getEntity(job.builderNpcUuid);
+            if (e instanceof Mob mob && mob.isAlive()) {
+                return mob;
+            }
+        }
+        return null;
+    }
+
+    private static void placeNbtLayer(ServerLevel level, ConstructionJob job, int layerOffset) {
         int worldY = job.placeOrigin.getY() + layerOffset;
         int maxDim = Math.max(job.size.getX(), job.size.getZ()) + 4;
 
-        // Restringe a colocacao apenas a fatia horizontal atual (worldY)
+        // Restringe a colocacao apenas a fatia horizontal atual (worldY), sempre de baixo para cima
         BoundingBox sliceBox = new BoundingBox(
                 job.placeOrigin.getX() - maxDim,
                 worldY,
@@ -98,32 +285,278 @@ public class ProgressiveStructureBuilder {
         StructurePlaceSettings settings = new StructurePlaceSettings()
                 .setRotation(job.rotation)
                 .setRotationPivot(new BlockPos(job.size.getX() / 2, 0, job.size.getZ() / 2))
+                .setIgnoreEntities(true)
                 .setBoundingBox(sliceBox);
 
         job.template.placeInWorld(level, job.placeOrigin, job.placeOrigin, settings, level.getRandom(), Block.UPDATE_ALL);
     }
 
+    /**
+     * Gera a lista ordenada de blocos da Muralha da Cidade ao redor de todo o perimetro do reino,
+     * rigorosamente camada por camada (de baixo para cima), adaptada ao bioma natural.
+     */
+    private static List<BlockPlacement> generateCityWallPlacements(ServerLevel level, KingdomData.Kingdom kingdom) {
+        CastleStructureBuilder.BiomePalette palette = CastleStructureBuilder.resolveBiomePalette(
+                level, kingdom.centerX, kingdom.centerY, kingdom.centerZ, kingdom.sideSize
+        );
+
+        int minX = kingdom.getMinX();
+        int maxX = kingdom.getMaxX();
+        int minZ = kingdom.getMinZ();
+        int maxZ = kingdom.getMaxZ();
+        int baseY = kingdom.centerY + 1;
+        int wallHeight = 4 + Math.min(kingdom.currentTier, 4); // 5 a 8 blocos conforme o Tier
+        int towerTopDy = wallHeight + 1;
+
+        BlockState baseStone = palette.stoneAccentBlock().defaultBlockState();
+        BlockState wallBlock = palette.borderBlock().defaultBlockState();
+        BlockState pillarBlock = palette.logBlock().defaultBlockState();
+        BlockState walkwayBlock = palette.planksBlock().defaultBlockState();
+        BlockState fenceBlock = palette.fenceBlock().defaultBlockState();
+        BlockState lanternBlock = Blocks.LANTERN.defaultBlockState();
+
+        // Detecta posicoes onde a estrada de barro encosta na borda para manter passagem aberta
+        List<BlockPos> roadHits = detectRoadBoundaryHits(level, minX, maxX, minZ, maxZ);
+
+        // Lista de colunas ordenadas no sentido horario ao redor do perimetro (2 blocos de espessura + torres 3x3 nos cantos)
+        List<int[]> perimeterOrder = new ArrayList<>();
+        // Norte (esq -> dir)
+        for (int x = minX; x <= maxX; x++) {
+            perimeterOrder.add(new int[]{x, minZ, clamp(x, minX + 3, maxX - 3), minZ + 3});
+            perimeterOrder.add(new int[]{x, minZ + 1, clamp(x, minX + 3, maxX - 3), minZ + 3});
+            if (x <= minX + 2 || x >= maxX - 2) {
+                perimeterOrder.add(new int[]{x, minZ + 2, clamp(x, minX + 3, maxX - 3), minZ + 3});
+            }
+        }
+        // Leste (cima -> baixo)
+        for (int z = minZ + 2; z <= maxZ; z++) {
+            perimeterOrder.add(new int[]{maxX, z, maxX - 3, clamp(z, minZ + 3, maxZ - 3)});
+            perimeterOrder.add(new int[]{maxX - 1, z, maxX - 3, clamp(z, minZ + 3, maxZ - 3)});
+            if (z <= minZ + 2 || z >= maxZ - 2) {
+                perimeterOrder.add(new int[]{maxX - 2, z, maxX - 3, clamp(z, minZ + 3, maxZ - 3)});
+            }
+        }
+        // Sul (dir -> esq)
+        for (int x = maxX - 2; x >= minX; x--) {
+            perimeterOrder.add(new int[]{x, maxZ, clamp(x, minX + 3, maxX - 3), maxZ - 3});
+            perimeterOrder.add(new int[]{x, maxZ - 1, clamp(x, minX + 3, maxX - 3), maxZ - 3});
+            if (x <= minX + 2 || x >= maxX - 2) {
+                perimeterOrder.add(new int[]{x, maxZ - 2, clamp(x, minX + 3, maxX - 3), maxZ - 3});
+            }
+        }
+        // Oeste (baixo -> cima)
+        for (int z = maxZ - 2; z >= minZ + 2; z--) {
+            perimeterOrder.add(new int[]{minX, z, minX + 3, clamp(z, minZ + 3, maxZ - 3)});
+            perimeterOrder.add(new int[]{minX + 1, z, minX + 3, clamp(z, minZ + 3, maxZ - 3)});
+            if (z <= minZ + 2 || z >= maxZ - 2) {
+                perimeterOrder.add(new int[]{minX + 2, z, minX + 3, clamp(z, minZ + 3, maxZ - 3)});
+            }
+        }
+
+        List<BlockPlacement> result = new ArrayList<>();
+
+        // Constroi camada por camada (dy = 0 ate o topo das torres)
+        for (int dy = 0; dy <= towerTopDy + 1; dy++) {
+            Map<BlockPos, BlockPlacement> layerMap = new LinkedHashMap<>();
+
+            for (int[] col : perimeterOrder) {
+                int x = col[0];
+                int z = col[1];
+                int walkX = col[2];
+                int walkZ = col[3];
+
+                boolean nearWest = x <= minX + 2;
+                boolean nearEast = x >= maxX - 2;
+                boolean nearNorth = z <= minZ + 2;
+                boolean nearSouth = z >= maxZ - 2;
+                boolean isCornerTower = (nearWest || nearEast) && (nearNorth || nearSouth);
+
+                BlockPos pos = new BlockPos(x, baseY + dy, z);
+                if (layerMap.containsKey(pos)) continue;
+
+                if (isCornerTower) {
+                    boolean isTowerOuter = (x == minX || x == maxX || x == minX + 2 || x == maxX - 2
+                            || z == minZ || z == maxZ || z == minZ + 2 || z == maxZ - 2);
+                    boolean isTowerCenter = (x == minX + 1 || x == maxX - 1) && (z == minZ + 1 || z == maxZ - 1);
+                    boolean isTowerCornerPillar = (x == minX || x == maxX || x == minX + 2 || x == maxX - 2)
+                            && (z == minZ || z == maxZ || z == minZ + 2 || z == maxZ - 2);
+
+                    BlockState st = null;
+                    if (dy == 0) {
+                        st = isTowerCornerPillar ? pillarBlock : baseStone;
+                    } else if (dy < towerTopDy) {
+                        if (isTowerCornerPillar) {
+                            st = pillarBlock;
+                        } else if (isTowerOuter) {
+                            st = wallBlock;
+                        } else if (dy == wallHeight - 2 || dy == towerTopDy - 1) {
+                            st = walkwayBlock;
+                        }
+                    } else if (dy == towerTopDy) {
+                        if (isTowerCornerPillar) {
+                            st = wallBlock;
+                        } else if (isTowerOuter && ((x + z) % 2 == 0)) {
+                            st = wallBlock;
+                        }
+                    } else if (dy == towerTopDy + 1 && isTowerCenter) {
+                        st = lanternBlock;
+                    }
+
+                    if (st != null) {
+                        layerMap.put(pos, new BlockPlacement(pos, st, walkX, walkZ));
+                    }
+                    continue;
+                }
+
+                // Muralha reta (apenas 2 blocos de espessura)
+                boolean isOuterEdge = (x == minX || x == maxX || z == minZ || z == maxZ);
+                boolean isInnerEdge = (x == minX + 1 || x == maxX - 1 || z == minZ + 1 || z == maxZ - 1);
+                if (!isOuterEdge && !isInnerEdge) continue;
+                if (dy > wallHeight) continue;
+
+                boolean isGate = isGateColumn(x, z, kingdom, minX, maxX, minZ, maxZ, roadHits);
+                if (isGate && dy < 4) {
+                    continue; // Abertura do portao
+                }
+
+                BlockState st = null;
+                if (isOuterEdge) {
+                    if (dy == 0) {
+                        st = baseStone;
+                    } else if (dy < wallHeight - 1) {
+                        st = wallBlock;
+                    } else if (dy == wallHeight - 1) {
+                        st = wallBlock;
+                    } else if (dy == wallHeight) {
+                        if ((x + z) % 2 == 0) {
+                            st = wallBlock; // Ameias
+                        }
+                    }
+                } else {
+                    // Anel interno (suporte + passarela)
+                    if (dy < wallHeight - 2) {
+                        st = baseStone;
+                    } else if (dy == wallHeight - 2) {
+                        st = walkwayBlock;
+                    } else if (dy == wallHeight - 1 && ((x + z) % 6 == 0)) {
+                        st = fenceBlock;
+                    }
+                }
+
+                if (st != null) {
+                    layerMap.put(pos, new BlockPlacement(pos, st, walkX, walkZ));
+                }
+            }
+
+            result.addAll(layerMap.values());
+        }
+
+        return result;
+    }
+
+    private static List<BlockPos> detectRoadBoundaryHits(ServerLevel level, int minX, int maxX, int minZ, int maxZ) {
+        List<BlockPos> hits = new ArrayList<>();
+        // Verifica 2 blocos fora das 4 bordas onde a estrada de barro encosta no reino
+        for (int x = minX; x <= maxX; x += 2) {
+            if (hasMudAtSurface(level, x, minZ - 2)) hits.add(new BlockPos(x, 0, minZ));
+            if (hasMudAtSurface(level, x, maxZ + 2)) hits.add(new BlockPos(x, 0, maxZ));
+        }
+        for (int z = minZ; z <= maxZ; z += 2) {
+            if (hasMudAtSurface(level, minX - 2, z)) hits.add(new BlockPos(minX, 0, z));
+            if (hasMudAtSurface(level, maxX + 2, z)) hits.add(new BlockPos(maxX, 0, z));
+        }
+        return hits;
+    }
+
+    private static boolean hasMudAtSurface(ServerLevel level, int x, int z) {
+        level.getChunk(x >> 4, z >> 4);
+        int topY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        BlockState st = level.getBlockState(new BlockPos(x, topY - 1, z));
+        return st.is(Blocks.MUD) || st.is(Blocks.PACKED_MUD);
+    }
+
+    private static boolean isGateColumn(int x, int z, KingdomData.Kingdom kingdom,
+                                        int minX, int maxX, int minZ, int maxZ, List<BlockPos> roadHits) {
+        // Portoes cardeais (5 blocos de largura)
+        boolean northSouthEdge = (z <= minZ + 1 || z >= maxZ - 1);
+        boolean eastWestEdge = (x <= minX + 1 || x >= maxX - 1);
+
+        if (northSouthEdge && Math.abs(x - kingdom.centerX) <= 2) return true;
+        if (eastWestEdge && Math.abs(z - kingdom.centerZ) <= 2) return true;
+
+        // Abertura automatica onde a estrada de barro encontra a muralha
+        for (BlockPos hit : roadHits) {
+            if (Math.abs(x - hit.getX()) <= 2 && Math.abs(z - hit.getZ()) <= 2) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int clamp(int val, int min, int max) {
+        return Math.max(min, Math.min(max, val));
+    }
+
+    public static void reset() {
+        ACTIVE_JOBS.clear();
+    }
+
     private static class ConstructionJob {
+        final boolean isWallJob;
         final StructureTemplate template;
         final Vec3i size;
         final BlockPos placeOrigin;
         final Rotation rotation;
+        final List<BlockPlacement> wallPlacements;
+        final String kingdomOwnerUuid;
+        final int kingdomCenterX;
+        final int kingdomCenterY;
+        final int kingdomCenterZ;
         final String displayName;
-        final UUID builderUuid;
+        final UUID ownerPlayerUuid;
+        final UUID builderNpcUuid;
         final double ticksPerLayer;
+        final double blocksPerTick;
 
+        boolean builderArrived = false;
+        int approachTicks = 0;
         int elapsedTicks = 0;
         int nextLayer = 0;
+        int nextBlockIndex = 0;
 
-        ConstructionJob(StructureTemplate template, Vec3i size, BlockPos placeOrigin, Rotation rotation,
-                        String displayName, UUID builderUuid, double ticksPerLayer) {
+        private ConstructionJob(boolean isWallJob, StructureTemplate template, Vec3i size, BlockPos placeOrigin,
+                                Rotation rotation, List<BlockPlacement> wallPlacements, KingdomData.Kingdom kingdom,
+                                String displayName, UUID ownerPlayerUuid, UUID builderNpcUuid,
+                                double ticksPerLayer, double blocksPerTick) {
+            this.isWallJob = isWallJob;
             this.template = template;
             this.size = size;
             this.placeOrigin = placeOrigin;
             this.rotation = rotation;
+            this.wallPlacements = wallPlacements;
+            this.kingdomOwnerUuid = kingdom.ownerUuid;
+            this.kingdomCenterX = kingdom.centerX;
+            this.kingdomCenterY = kingdom.centerY;
+            this.kingdomCenterZ = kingdom.centerZ;
             this.displayName = displayName;
-            this.builderUuid = builderUuid;
+            this.ownerPlayerUuid = ownerPlayerUuid;
+            this.builderNpcUuid = builderNpcUuid;
             this.ticksPerLayer = ticksPerLayer;
+            this.blocksPerTick = blocksPerTick;
+        }
+
+        static ConstructionJob forNbt(StructureTemplate template, Vec3i size, BlockPos placeOrigin, Rotation rotation,
+                                      KingdomData.Kingdom kingdom, String displayName, UUID ownerPlayerUuid,
+                                      UUID builderNpcUuid, double ticksPerLayer) {
+            return new ConstructionJob(false, template, size, placeOrigin, rotation, List.of(), kingdom,
+                    displayName, ownerPlayerUuid, builderNpcUuid, ticksPerLayer, 0.0);
+        }
+
+        static ConstructionJob forWall(List<BlockPlacement> placements, KingdomData.Kingdom kingdom,
+                                       String displayName, UUID ownerPlayerUuid, UUID builderNpcUuid,
+                                       double blocksPerTick) {
+            return new ConstructionJob(true, null, Vec3i.ZERO, BlockPos.ZERO, Rotation.NONE, placements, kingdom,
+                    displayName, ownerPlayerUuid, builderNpcUuid, 0.0, blocksPerTick);
         }
     }
 }

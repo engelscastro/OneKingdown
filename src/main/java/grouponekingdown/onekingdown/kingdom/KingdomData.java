@@ -20,6 +20,10 @@ public class KingdomData {
         public boolean configured = false;
         public boolean mapOpen = true;
         public int kingdomSpacing = 300;
+        public boolean centerInitialized = false;
+        public int centerX = 0;
+        public int centerZ = 0;
+        public double circleBaseAngle = 0.0;
         public List<Integer> slotThemes = new ArrayList<>();
         public List<Integer> slotBanners = new ArrayList<>();
         public List<Boolean> slotNpc = new ArrayList<>();
@@ -50,6 +54,7 @@ public class KingdomData {
             }
             return slotIndex % KingdomTheme.BannerColor.values().length;
         }
+
         public boolean isSlotNpc(int slotIndex) {
             if (slotIndex >= 0 && slotIndex < slotNpc.size()) {
                 return Boolean.TRUE.equals(slotNpc.get(slotIndex));

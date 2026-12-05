@@ -1,9 +1,11 @@
 package grouponekingdown.onekingdown.invasion;
 
 import grouponekingdown.onekingdown.Config;
+import grouponekingdown.onekingdown.kingdom.KingDialoguePose;
 import grouponekingdown.onekingdown.kingdom.KingdomData;
 import grouponekingdown.onekingdown.kingdom.KingdomManager;
 import grouponekingdown.onekingdown.kingdom.KingdomNpcManager;
+import grouponekingdown.onekingdown.network.KingDialoguePayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
@@ -33,6 +35,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.phys.AABB;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -119,12 +122,18 @@ public final class InvasionManager {
                             + centerPos.getX() + " Z:" + centerPos.getZ()
                             + " e está marchando contra " + Math.max(1, targets.size()) + " reino(s)!"
             ));
+            PacketDistributor.sendToPlayer(player, KingDialoguePayload.of(
+                    KingDialoguePose.EMERGENCY,
+                    "EMERGÊNCIA!",
+                    "O reino está sendo invadido! Defendam as muralhas!",
+                    120
+            ));
         }
 
         spawnNextWave(level);
 
         if (aliveEnemies.isEmpty()) {
-            finishInvasion(level, "§c[INVASÃO] Nenhum monstro pôde ser invocado (verifique a dificuldade ou regras do mundo).");
+            finishInvasion(level, "§c[INVASÃO] Nenhum monstro pôde ser invocado (verifique a dificuldade ou regras do mundo).", false);
             return false;
         }
 
@@ -387,10 +396,10 @@ public final class InvasionManager {
             if (currentWave < activeInvasion.totalWaves()) {
                 spawnNextWave(level);
                 if (aliveEnemies.isEmpty()) {
-                    finishInvasion(level, "§c[INVASÃO] Falha ao invocar a próxima onda.");
+                    finishInvasion(level, "§c[INVASÃO] Falha ao invocar a próxima onda.", false);
                 }
             } else {
-                finishInvasion(level, "§a[INVASÃO] " + activeInvasion.displayName() + " foi derrotada! O castelo invasor desapareceu.");
+                finishInvasion(level, "§a[INVASÃO] " + activeInvasion.displayName() + " foi derrotada! O castelo invasor desapareceu.", true);
             }
         }
     }
@@ -556,10 +565,11 @@ public final class InvasionManager {
             Entity entity = level.getEntity(uuid);
             if (entity != null) entity.discard();
         }
-        finishInvasion(level, "§e[INVASÃO] Invasão encerrada manualmente e castelo removido.");
+        finishInvasion(level, "§e[INVASÃO] Invasão encerrada manualmente e castelo removido.", false);
     }
 
-    private static void finishInvasion(ServerLevel level, String message) {
+    private static void finishInvasion(ServerLevel level, String message, boolean victorious) {
+        String defeatedName = activeInvasion != null ? activeInvasion.displayName() : "A invasão";
         if (bossBar != null) {
             bossBar.removeAllPlayers();
             bossBar = null;
@@ -569,6 +579,14 @@ public final class InvasionManager {
 
         for (ServerPlayer player : level.players()) {
             player.sendSystemMessage(Component.literal(message));
+            if (victorious) {
+                PacketDistributor.sendToPlayer(player, KingDialoguePayload.of(
+                        KingDialoguePose.NORMAL,
+                        "Vitória do Reino!",
+                        defeatedName + " foi derrotada e a cidadela inimiga desapareceu!",
+                        100
+                ));
+            }
         }
         activeInvasion = null;
         citadelPos = null;
@@ -576,6 +594,7 @@ public final class InvasionManager {
         marchTickCounter = 0;
         aliveEnemies.clear();
     }
+
     public static void reset() {
         if (bossBar != null) {
             bossBar.removeAllPlayers();

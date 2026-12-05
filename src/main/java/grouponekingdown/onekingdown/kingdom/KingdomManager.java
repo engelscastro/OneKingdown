@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.mojang.logging.LogUtils;
 import grouponekingdown.onekingdown.Config;
 import grouponekingdown.onekingdown.invasion.InvasionManager;
+import grouponekingdown.onekingdown.network.KingDialoguePayload;
 import grouponekingdown.onekingdown.network.OpenRoomSetupPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -40,6 +41,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -57,9 +59,11 @@ public class KingdomManager {
     // Raio padrao do circulo de reinos ao redor do centro de invasao (Pequeno = 300, Medio = 600, Grande = 1000)
     private static final int DEFAULT_KINGDOM_STEP = 300;
 
-    // Limites de altitude para impedir reinos em picos/montanhas muito altos ou no fundo do mar
+    // Nivel do mar no Overworld (agua ate Y=62; piso do reino nivelado em Y=63)
+    private static final int SEA_LEVEL_Y = 63;
     private static final int MIN_KINGDOM_Y = 63;
-    private static final int MAX_KINGDOM_Y = 95;
+    private static final int MAX_KINGDOM_Y = 68;
+    private static final int MAX_CORNER_Y = 76;
 
     // Configuracoes do Lobby aereo de espera
     private static final int LOBBY_Y = 220;
@@ -161,7 +165,6 @@ public class KingdomManager {
         KingdomData.Room room = getOrCreatePrimaryRoom();
         ServerLevel overworld = player.level().getServer().overworld();
 
-        // Coloca o jogador no Lobby aereo enquanto configura ou aguarda a sala iniciar
         sendPlayerToSkyLobby(overworld, player, room);
 
         boolean alreadyConfigured = room.configured;
@@ -193,7 +196,6 @@ public class KingdomManager {
                 boolean isCorner = Math.abs(dx) == LOBBY_HALF_SIZE && Math.abs(dz) == LOBBY_HALF_SIZE;
                 boolean isCrossLight = (dx == 0 || dz == 0) && Math.abs(dx) <= 4 && Math.abs(dz) <= 4;
 
-                // Piso do lobby
                 pos.set(x, LOBBY_Y, z);
                 if (isEdge) {
                     overworld.setBlock(pos, wallBorder, FAST_BLOCK_FLAGS);
@@ -203,7 +205,6 @@ public class KingdomManager {
                     overworld.setBlock(pos, floorCenter, FAST_BLOCK_FLAGS);
                 }
 
-                // Paredes de vidro e pilares nos cantos
                 for (int dy = 1; dy < LOBBY_HEIGHT; dy++) {
                     pos.set(x, LOBBY_Y + dy, z);
                     if (isCorner) {
@@ -215,7 +216,6 @@ public class KingdomManager {
                     }
                 }
 
-                // Teto de vidro
                 pos.set(x, LOBBY_Y + LOBBY_HEIGHT, z);
                 overworld.setBlock(pos, isCorner ? pillarBlock : glassBlock, FAST_BLOCK_FLAGS);
             }
@@ -258,9 +258,10 @@ public class KingdomManager {
         double spawnY = LOBBY_Y + 1.0;
         double spawnZ = 0.5;
 
+        player.resetFallDistance();
         player.teleportTo(overworld, spawnX, spawnY, spawnZ, Set.of(), 0.0f, 0.0f, true);
-        player.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 60, 4, false, false));
-        player.addEffect(new MobEffectInstance(MobEffects.SATURATION, 60, 1, false, false));
+        player.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 80, 4, false, false));
+        player.addEffect(new MobEffectInstance(MobEffects.SATURATION, 80, 1, false, false));
     }
 
     private void keepPlayerInsideSkyLobby(ServerLevel overworld, ServerPlayer player, KingdomData.Room room) {
@@ -268,12 +269,13 @@ public class KingdomManager {
         double dx = Math.abs(player.getX() - (originX + 0.5));
         double dz = Math.abs(player.getZ() - 0.5);
 
+        player.resetFallDistance();
         if (player.level() != overworld || player.getY() < LOBBY_Y || player.getY() > LOBBY_Y + LOBBY_HEIGHT
                 || dx > LOBBY_HALF_SIZE - 0.5 || dz > LOBBY_HALF_SIZE - 0.5) {
             player.teleportTo(overworld, originX + 0.5, LOBBY_Y + 1.0, 0.5, Set.of(), player.getYRot(), player.getXRot(), true);
         }
-        player.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 40, 4, false, false));
-        player.addEffect(new MobEffectInstance(MobEffects.SATURATION, 40, 1, false, false));
+        player.addEffect(new MobEffectInstance(MobEffects.RESISTANCE, 60, 4, false, false));
+        player.addEffect(new MobEffectInstance(MobEffects.SATURATION, 60, 1, false, false));
     }
 
     private static void sendLobbyCountdownTitle(ServerPlayer player, String title, String subtitle, String actionBar) {
@@ -310,12 +312,12 @@ public class KingdomManager {
             room.slotNpc.add(isNpc);
         }
         room.configured = true;
+        room.centerInitialized = false;
         manager.saveToDisk();
 
         ServerLevel overworld = host.level().getServer().overworld();
         manager.sendPlayerToSkyLobby(overworld, host, room);
 
-        // Enfileira geracao do reino do Host e de todos os reinos NPC enquanto os jogadores aguardam no Lobby
         manager.kingdomBuildQueue.clear();
         manager.kingdomBuildQueue.add(new PendingKingdomBuild(room, 0, host.getUUID(), host.getName().getString()));
 
@@ -391,58 +393,95 @@ public class KingdomManager {
     }
 
     /**
-     * Encontra uma posicao em terra firme (fora do mar/agua) com altura entre MIN_KINGDOM_Y e MAX_KINGDOM_Y.
+     * Encontra e trava uma formacao circular rigida (centro + todos os slots) em terra firme no nivel do mar.
+     * Todos os reinos ficam exatamente a mesma distancia (room.kingdomSpacing) do centro e igualmente espacados.
      */
-    private static BlockPos findSuitableKingdomGround(ServerLevel level, int targetX, int targetZ) {
-        level.getChunk(targetX >> 4, targetZ >> 4);
-        int initialY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, targetX, targetZ);
-        if (isValidKingdomLand(level, targetX, initialY, targetZ)) {
-            return new BlockPos(targetX, initialY, targetZ);
+    private static void ensureRoomFormationInitialized(ServerLevel level, KingdomData.Room room) {
+        if (room.centerInitialized) return;
+
+        int roomOriginX = (room.roomId - 1) * Config.roomSpacing;
+        int roomOriginZ = 0;
+        int totalSlots = Math.max(1, room.maxPlayers);
+        int radius = room.kingdomSpacing > 0 ? room.kingdomSpacing : DEFAULT_KINGDOM_STEP;
+
+        List<int[]> centerCandidates = new ArrayList<>();
+        centerCandidates.add(new int[]{roomOriginX, roomOriginZ});
+        for (int searchR = 128; searchR <= 512; searchR += 128) {
+            int samples = 6;
+            for (int i = 0; i < samples; i++) {
+                double a = (2.0 * Math.PI * i) / samples;
+                centerCandidates.add(new int[]{
+                        roomOriginX + (int) Math.round(Math.cos(a) * searchR),
+                        roomOriginZ + (int) Math.round(Math.sin(a) * searchR)
+                });
+            }
         }
 
-        int bestX = targetX;
-        int bestZ = targetZ;
-        int bestY = initialY;
-        int bestPenalty = getSpotPenalty(level, targetX, initialY, targetZ);
+        int angleSteps = 4;
+        double sectorAngle = (2.0 * Math.PI) / totalSlots;
 
-        int radius = 16;
-        while (radius <= 640) {
-            int samples = radius <= 128 ? 16 : 24;
-            for (int i = 0; i < samples; i++) {
-                double angle = (2.0 * Math.PI * i) / samples;
-                int cx = targetX + (int) Math.round(Math.cos(angle) * radius);
-                int cz = targetZ + (int) Math.round(Math.sin(angle) * radius);
+        int bestCenterX = roomOriginX;
+        int bestCenterZ = roomOriginZ;
+        double bestBaseAngle = 0.0;
+        int bestPenalty = Integer.MAX_VALUE;
 
-                level.getChunk(cx >> 4, cz >> 4);
-                int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx, cz);
+        outer:
+        for (int[] center : centerCandidates) {
+            int cx = center[0];
+            int cz = center[1];
 
-                if (isValidKingdomLand(level, cx, y, cz)) {
-                    return new BlockPos(cx, y, cz);
+            level.getChunk(cx >> 4, cz >> 4);
+            int cy = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx, cz);
+            int centerPenalty = getSpotPenalty(level, cx, cy, cz);
+            if (centerPenalty >= bestPenalty) continue;
+
+            for (int step = 0; step < angleSteps; step++) {
+                double baseAngle = (sectorAngle * step) / angleSteps;
+                int totalPenalty = centerPenalty;
+
+                for (int slot = 0; slot < totalSlots; slot++) {
+                    int[] pos = getCircularPoint(cx, cz, slot, totalSlots, radius, baseAngle);
+                    int sx = pos[0];
+                    int sz = pos[1];
+
+                    level.getChunk(sx >> 4, sz >> 4);
+                    int sy = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sx, sz);
+                    int slotPenalty = getSpotPenalty(level, sx, sy, sz);
+
+                    if (slotPenalty < 10000) {
+                        slotPenalty += getCornersPenalty(level, sx, sz);
+                    }
+
+                    totalPenalty += slotPenalty;
+                    if (totalPenalty >= bestPenalty) break;
                 }
 
-                int penalty = getSpotPenalty(level, cx, y, cz);
-                if (penalty < bestPenalty) {
-                    bestPenalty = penalty;
-                    bestX = cx;
-                    bestZ = cz;
-                    bestY = y;
+                if (totalPenalty < bestPenalty) {
+                    bestPenalty = totalPenalty;
+                    bestCenterX = cx;
+                    bestCenterZ = cz;
+                    bestBaseAngle = baseAngle;
+
+                    if (bestPenalty == 0) {
+                        break outer;
+                    }
                 }
             }
-            radius += (radius < 128) ? 16 : 32;
         }
 
-        int clampedY = Math.max(MIN_KINGDOM_Y, Math.min(bestY, MAX_KINGDOM_Y + 10));
-        return new BlockPos(bestX, clampedY, bestZ);
+        room.centerX = bestCenterX;
+        room.centerZ = bestCenterZ;
+        room.circleBaseAngle = bestBaseAngle;
+        room.centerInitialized = true;
+
+        KingdomManager manager = get();
+        if (manager != null) {
+            manager.saveToDisk();
+        }
     }
 
-    private static boolean isValidKingdomLand(ServerLevel level, int x, int y, int z) {
-        if (y < MIN_KINGDOM_Y || y > MAX_KINGDOM_Y) {
-            return false;
-        }
-        if (isSeaOrWaterAt(level, x, y, z)) {
-            return false;
-        }
-
+    private static int getCornersPenalty(ServerLevel level, int x, int z) {
+        int penalty = 0;
         int half = Math.max(12, Config.kingdomSideSize / 2);
         int[][] corners = {
                 {x - half, z - half},
@@ -454,10 +493,12 @@ public class KingdomManager {
             level.getChunk(c[0] >> 4, c[1] >> 4);
             int cy = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c[0], c[1]);
             if (isSeaOrWaterAt(level, c[0], cy, c[1])) {
-                return false;
+                penalty += 2500;
+            } else if (cy > MAX_CORNER_Y) {
+                penalty += (cy - MAX_CORNER_Y) * 10;
             }
         }
-        return true;
+        return penalty;
     }
 
     private static boolean isSeaOrWaterAt(ServerLevel level, int x, int y, int z) {
@@ -476,20 +517,31 @@ public class KingdomManager {
             penalty += 10000;
         }
         if (y > MAX_KINGDOM_Y) {
-            penalty += (y - MAX_KINGDOM_Y) * 2;
+            penalty += (y - MAX_KINGDOM_Y) * 15;
         } else if (y < MIN_KINGDOM_Y) {
-            penalty += (MIN_KINGDOM_Y - y);
+            penalty += (MIN_KINGDOM_Y - y) * 15;
         }
         return penalty;
     }
 
     /**
-     * Retorna o ponto central da sala onde fica o nucleo das invasoes e o encontro das estradas.
+     * Calcula a coordenada exata de um slot sobre a circunferencia ao redor do centro da sala.
+     */
+    private static int[] getCircularPoint(int centerX, int centerZ, int slotIndex, int totalSlots, int radius, double baseAngle) {
+        int safeRadius = radius > 0 ? radius : DEFAULT_KINGDOM_STEP;
+        int count = Math.max(1, totalSlots);
+        double angle = baseAngle + (2.0 * Math.PI * slotIndex) / count;
+        int x = centerX + (int) Math.round(Math.cos(angle) * safeRadius);
+        int z = centerZ + (int) Math.round(Math.sin(angle) * safeRadius);
+        return new int[]{x, z};
+    }
+
+    /**
+     * Retorna o ponto central exato da sala (nucleo das invasoes e encontro das estradas).
      */
     public static BlockPos getRoomCenterPos(ServerLevel overworld, KingdomData.Room room) {
-        int roomOriginX = (room.roomId - 1) * Config.roomSpacing;
-        int roomOriginZ = 0;
-        return findSuitableKingdomGround(overworld, roomOriginX, roomOriginZ);
+        ensureRoomFormationInitialized(overworld, room);
+        return new BlockPos(room.centerX, SEA_LEVEL_Y, room.centerZ);
     }
 
     public List<KingdomData.Kingdom> getKingdomsInRoom(int roomId) {
@@ -510,15 +562,22 @@ public class KingdomManager {
             }
         }
 
-        int roomOriginX = (targetRoom.roomId - 1) * Config.roomSpacing;
-        int roomOriginZ = 0;
+        ensureRoomFormationInitialized(overworld, targetRoom);
 
-        int[] offset = getCircularSlotOffset(slotIndex, targetRoom.maxPlayers, targetRoom.kingdomSpacing);
-        BlockPos groundPos = findSuitableKingdomGround(overworld, roomOriginX + offset[0], roomOriginZ + offset[1]);
-        int centerX = groundPos.getX();
-        int surfaceY = groundPos.getY();
-        int centerZ = groundPos.getZ();
+        int radius = targetRoom.kingdomSpacing > 0 ? targetRoom.kingdomSpacing : DEFAULT_KINGDOM_STEP;
+        int[] pos = getCircularPoint(
+                targetRoom.centerX,
+                targetRoom.centerZ,
+                slotIndex,
+                targetRoom.maxPlayers,
+                radius,
+                targetRoom.circleBaseAngle
+        );
+        int centerX = pos[0];
+        int surfaceY = SEA_LEVEL_Y;
+        int centerZ = pos[1];
 
+        overworld.getChunk(centerX >> 4, centerZ >> 4);
         KingdomTheme detectedTheme = detectThemeFromBiome(overworld, centerX, surfaceY, centerZ);
         int themeOrdinal = detectedTheme.ordinal();
         if (slotIndex < targetRoom.slotThemes.size()) {
@@ -604,7 +663,6 @@ public class KingdomManager {
 
         ServerLevel overworld = guest.level().getServer().overworld();
 
-        // Se a sala ainda esta na contagem regressiva do Lobby, enfileira o reino e mantem o convidado no Lobby
         if (manager.lobbyStarting) {
             manager.sendPlayerToSkyLobby(overworld, guest, room);
             manager.kingdomBuildQueue.add(new PendingKingdomBuild(room, freeSlot, guest.getUUID(), guest.getName().getString()));
@@ -618,11 +676,15 @@ public class KingdomManager {
         KingdomData.Kingdom kingdom = manager.createKingdomAtSlot(overworld, room, freeSlot, guest.getUUID(), guest.getName().getString());
         manager.teleportToKingdom(overworld, guest, kingdom);
 
+        String biomeName = CastleStructureBuilder.resolveBiomePalette(
+                overworld, kingdom.centerX, kingdom.centerY, kingdom.centerZ, kingdom.sideSize
+        ).displayName();
+
         guest.sendSystemMessage(Component.literal(
                 "§a[OneKingdown] Voce entrou na Sala #" + room.roomId + " (" + room.roomCode + ")!"
         ));
         guest.sendSystemMessage(Component.literal(
-                "§7Seu reino (bioma local): §f" + kingdom.getTheme().displayName
+                "§7Seu reino (bioma local): §f" + biomeName
                         + " §7| Bandeira: §f" + kingdom.getBannerColor().displayName
         ));
     }
@@ -652,18 +714,6 @@ public class KingdomManager {
             }
         }
         return Optional.empty();
-    }
-
-    /**
-     * Distribui todos os reinos em circunferencia ao redor do ponto central (0, 0) da sala.
-     */
-    private static int[] getCircularSlotOffset(int slotIndex, int totalSlots, int radius) {
-        int safeRadius = radius > 0 ? radius : DEFAULT_KINGDOM_STEP;
-        int count = Math.max(1, totalSlots);
-        double angle = (2.0 * Math.PI * slotIndex) / count;
-        int x = (int) Math.round(Math.cos(angle) * safeRadius);
-        int z = (int) Math.round(Math.sin(angle) * safeRadius);
-        return new int[]{x, z};
     }
 
     private KingdomData.Kingdom createKingdomInRoom(ServerLevel overworld, ServerPlayer player, KingdomData.Room targetRoom) {
@@ -722,6 +772,12 @@ public class KingdomManager {
             player.sendSystemMessage(Component.literal(
                     "§6§l[OneKingdown] EVOLUCAO! Castelo e construcoes atualizados para o Tier " + kingdom.currentTier + "!"
             ));
+            PacketDistributor.sendToPlayer(player, KingDialoguePayload.of(
+                    KingDialoguePose.NORMAL,
+                    "Glória ao Reino!",
+                    "Nosso castelo evoluiu para o Tier " + kingdom.currentTier + "!",
+                    100
+            ));
 
             BlockPos invasionOrigin = getRoom(kingdom.roomId)
                     .map(r -> getRoomCenterPos(overworld, r))
@@ -759,7 +815,6 @@ public class KingdomManager {
         if (runHudUpdate) {
             KingdomData.Room primaryRoom = getOrCreatePrimaryRoom();
 
-            // 1. Mantem jogadores sem reino (ou aguardando inicio) seguros dentro do Lobby aereo
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                 if (playersInLobby.contains(player.getUUID())) {
                     keepPlayerInsideSkyLobby(overworld, player, primaryRoom);
@@ -771,7 +826,6 @@ public class KingdomManager {
                 }
             }
 
-            // 2. Constroi 1 reino da fila por segundo sem travar o jogo
             if (!kingdomBuildQueue.isEmpty()) {
                 PendingKingdomBuild next = kingdomBuildQueue.poll();
                 if (next != null) {
@@ -784,7 +838,6 @@ public class KingdomManager {
                 }
             }
 
-            // 3. Atualiza o timer regressivo do Lobby e inicia a partida quando tudo estiver pronto
             if (lobbyStarting) {
                 int displaySeconds = Math.max(1, lobbyCountdownSeconds);
                 String subtitle = "§eReinos prontos: §f" + lobbyBuiltCount + "/" + lobbyTotalToBuild
@@ -815,14 +868,23 @@ public class KingdomManager {
                         p.removeEffect(MobEffects.RESISTANCE);
                         getKingdomByPlayer(uuid).ifPresent(k -> {
                             teleportToKingdom(overworld, p, k);
+                            String biomeName = CastleStructureBuilder.resolveBiomePalette(
+                                    overworld, k.centerX, k.centerY, k.centerZ, k.sideSize
+                            ).displayName();
                             sendLobbyCountdownTitle(
                                     p,
                                     "§a§lO JOGO COMECOU!",
-                                    "§fBioma: §e" + k.getTheme().displayName + " §7| §fProteja seu Rei!",
+                                    "§fBioma: §e" + biomeName + " §7| §fProteja seu Rei!",
                                     "§aPartida iniciada! Boa sorte, General!"
                             );
+                            PacketDistributor.sendToPlayer(p, KingDialoguePayload.of(
+                                    KingDialoguePose.NORMAL,
+                                    "Saudações, General!",
+                                    "Nosso reino foi erguido em " + biomeName + ". Proteja a coroa!",
+                                    100
+                            ));
                             p.sendSystemMessage(Component.literal(
-                                    "§a§l[OneKingdown] O jogo comecou! Seu reino nasceu em: §f" + k.getTheme().displayName
+                                    "§a§l[OneKingdown] O jogo comecou! Seu reino nasceu em: §f" + biomeName
                             ));
                         });
                     }
@@ -832,7 +894,6 @@ public class KingdomManager {
             }
         }
 
-        // 4. Producao de recursos, HUD e ordens de tropa para reinos ja ativos
         if (!lobbyStarting) {
             for (KingdomData.Room room : state.rooms) {
                 for (KingdomData.Kingdom kingdom : room.kingdoms) {
@@ -936,6 +997,8 @@ public class KingdomManager {
     public void teleportToKingdom(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom) {
         playersInLobby.remove(player.getUUID());
         KingdomNpcManager.syncKingdomNpcs(overworld, kingdom);
+        player.resetFallDistance();
+        player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 100, 0, false, false));
         player.teleportTo(
                 overworld,
                 kingdom.centerX + 0.5,

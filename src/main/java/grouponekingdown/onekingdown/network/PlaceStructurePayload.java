@@ -1,6 +1,10 @@
 package grouponekingdown.onekingdown.network;
 
 import grouponekingdown.onekingdown.Onekingdown;
+import grouponekingdown.onekingdown.kingdom.KingDialoguePose;
+import grouponekingdown.onekingdown.kingdom.KingdomData;
+import grouponekingdown.onekingdown.kingdom.KingdomManager;
+import grouponekingdown.onekingdown.kingdom.KingdomNpcManager;
 import grouponekingdown.onekingdown.structure.BuildableStructure;
 import grouponekingdown.onekingdown.structure.ProgressiveStructureBuilder;
 import net.minecraft.core.BlockPos;
@@ -12,7 +16,10 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Rotation;
+import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
+
+import java.util.Optional;
 
 public record PlaceStructurePayload(
         int structureOrdinal,
@@ -52,8 +59,69 @@ public record PlaceStructurePayload(
         context.enqueueWork(() -> {
             if (!(context.player() instanceof ServerPlayer player)) return;
 
-            BlockPos targetPos = new BlockPos(payload.x(), payload.y(), payload.z());
+            KingdomManager manager = KingdomManager.get();
+            if (manager == null) return;
+
+            Optional<KingdomData.Kingdom> kingdomOpt = manager.getKingdomByPlayer(player.getUUID());
+            if (kingdomOpt.isEmpty()) {
+                player.sendSystemMessage(Component.literal("§c[General] Voce precisa de um reino ativo para construir!"));
+                return;
+            }
+            KingdomData.Kingdom kingdom = kingdomOpt.get();
+
             BuildableStructure structure = BuildableStructure.byOrdinal(payload.structureOrdinal());
+            int tier = Math.max(1, kingdom.currentTier);
+
+            if (!player.isCreative() && !structure.isUnlockedFor(tier)) {
+                player.sendSystemMessage(Component.literal(
+                        "§c[General] A estrutura §f" + structure.displayName
+                                + "§c exige o §eTier " + structure.requiredTier
+                                + "§c (seu reino esta no Tier " + tier + ")."
+                ));
+                return;
+            }
+
+            ServerLevel overworld = player.level().getServer().overworld();
+
+            if (structure.perimeterWall && ProgressiveStructureBuilder.isBuildingWallFor(kingdom.ownerUuid)) {
+                player.sendSystemMessage(Component.literal("§e[General] O Construtor ja esta erguendo a Muralha da Cidade!"));
+                return;
+            }
+
+            if (!structure.perimeterWall) {
+                Identifier structureId = Identifier.fromNamespaceAndPath(Onekingdown.MODID, structure.nbtName);
+                if (overworld.getStructureTemplateManager().get(structureId).isEmpty()) {
+                    player.sendSystemMessage(Component.literal(
+                            "§c[General] Nao foi possivel encontrar o arquivo NBT: " + structure.nbtName
+                    ));
+                    return;
+                }
+            }
+
+            int woodCost = structure.getWoodCost(tier);
+            int oreCost = structure.getOreCost(tier);
+
+            if (!player.isCreative()) {
+                int availWood = KingdomNpcManager.countHybridWood(overworld, player, kingdom);
+                int availOres = KingdomNpcManager.countHybridOres(overworld, player, kingdom);
+
+                if (availWood < woodCost || availOres < oreCost) {
+                    player.sendSystemMessage(Component.literal(
+                            "§c[General] Recursos insuficientes (Tier " + tier + ") para §f" + structure.displayName
+                                    + "§c! Necessario: §e" + woodCost + " Madeira§c e §b" + oreCost + " Minerios"
+                                    + " §7(Disponivel: " + availWood + " Mad / " + availOres + " Min)."
+                    ));
+                    return;
+                }
+
+                if (!KingdomNpcManager.consumeHybridResources(overworld, player, kingdom, woodCost, oreCost)) {
+                    player.sendSystemMessage(Component.literal("§c[General] Falha ao descontar os recursos da obra."));
+                    return;
+                }
+                manager.sendHudSnapshot(overworld, player, kingdom);
+            }
+
+            BlockPos targetPos = new BlockPos(payload.x(), payload.y(), payload.z());
             Rotation rotation = switch (Math.floorMod(payload.rotationSteps(), 4)) {
                 case 1 -> Rotation.CLOCKWISE_90;
                 case 2 -> Rotation.CLOCKWISE_180;
@@ -61,17 +129,20 @@ public record PlaceStructurePayload(
                 default -> Rotation.NONE;
             };
 
-            ServerLevel overworld = player.level().getServer().overworld();
-            boolean started = ProgressiveStructureBuilder.startConstruction(overworld, structure, targetPos, rotation, player);
+            boolean started = ProgressiveStructureBuilder.startConstruction(overworld, kingdom, structure, targetPos, rotation, player);
 
             if (started) {
+                String costTag = player.isCreative()
+                        ? "§7(Criativo)"
+                        : "§7(-" + woodCost + " Mad, -" + oreCost + " Min)";
                 player.sendSystemMessage(Component.literal(
-                        "§e[General] Iniciando construcao de §f" + structure.displayName
-                                + " §7(" + structure.buildTimeSeconds + "s)..."
+                        "§e[General] Construtor Real enviado para erguer §f" + structure.displayName + " " + costTag + "!"
                 ));
-            } else {
-                player.sendSystemMessage(Component.literal(
-                        "§c[General] Nao foi possivel encontrar o arquivo NBT: " + structure.nbtName
+                PacketDistributor.sendToPlayer(player, KingDialoguePayload.of(
+                        KingDialoguePose.COMMAND,
+                        "OBRA AUTORIZADA!",
+                        "Construtor Real a caminho! Erguendo " + structure.displayName + " de baixo para cima!",
+                        80
                 ));
             }
         });
