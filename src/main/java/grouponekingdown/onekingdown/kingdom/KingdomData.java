@@ -13,6 +13,29 @@ public class KingdomData {
         public List<Room> rooms = new ArrayList<>();
     }
 
+    public static class OccupiedArea {
+        public String name;
+        public int minX;
+        public int maxX;
+        public int minZ;
+        public int maxZ;
+
+        public OccupiedArea() {}
+
+        public OccupiedArea(String name, int minX, int maxX, int minZ, int maxZ) {
+            this.name = name;
+            this.minX = minX;
+            this.maxX = maxX;
+            this.minZ = minZ;
+            this.maxZ = maxZ;
+        }
+
+        public boolean intersects(int otherMinX, int otherMaxX, int otherMinZ, int otherMaxZ) {
+            return this.minX <= otherMaxX && this.maxX >= otherMinX
+                    && this.minZ <= otherMaxZ && this.maxZ >= otherMinZ;
+        }
+    }
+
     public static class Room {
         public int roomId;
         public int maxPlayers;
@@ -82,6 +105,10 @@ public class KingdomData {
         public int guardsCount = 1;
         public int minersCount = 1;
         public int farmersCount = 1;
+        public int lumberjacksCount = 1;
+
+        // Areas ocupadas por construcoes erguidas pelo General
+        public List<OccupiedArea> builtStructures = new ArrayList<>();
 
         public Kingdom() {}
 
@@ -104,6 +131,8 @@ public class KingdomData {
             this.guardsCount = 1;
             this.minersCount = 1;
             this.farmersCount = 1;
+            this.lumberjacksCount = 1;
+            this.builtStructures = new ArrayList<>();
         }
 
         public KingdomTheme getTheme() {
@@ -150,6 +179,45 @@ public class KingdomData {
             return new BlockPos(centerX, centerY, centerZ - offset);
         }
 
+        public BlockPos getCarpenterPos() {
+            int offset = Math.max(22, (sideSize / 2) - 22);
+            return new BlockPos(centerX, centerY, centerZ + offset);
+        }
+
+        public boolean isAreaOccupied(int minX, int maxX, int minZ, int maxZ) {
+            // 1. Checa contra as 5 construcoes base do reino
+            if (intersectsBox(getCenterPos(), 16, minX, maxX, minZ, maxZ)) return true;
+            if (intersectsBox(getBarracksPos(), 10, minX, maxX, minZ, maxZ)) return true;
+            if (intersectsBox(getMinePos(), 10, minX, maxX, minZ, maxZ)) return true;
+            if (intersectsBox(getFarmPos(), 13, minX, maxX, minZ, maxZ)) return true;
+            if (intersectsBox(getCarpenterPos(), 10, minX, maxX, minZ, maxZ)) return true;
+
+            // 2. Checa contra construcoes ja colocadas pelo General
+            if (builtStructures != null) {
+                for (OccupiedArea area : builtStructures) {
+                    if (area.intersects(minX, maxX, minZ, maxZ)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public void registerOccupiedArea(String name, int minX, int maxX, int minZ, int maxZ) {
+            if (builtStructures == null) {
+                builtStructures = new ArrayList<>();
+            }
+            builtStructures.add(new OccupiedArea(name, minX, maxX, minZ, maxZ));
+        }
+
+        private static boolean intersectsBox(BlockPos center, int radius, int minX, int maxX, int minZ, int maxZ) {
+            int bMinX = center.getX() - radius;
+            int bMaxX = center.getX() + radius;
+            int bMinZ = center.getZ() - radius;
+            int bMaxZ = center.getZ() + radius;
+            return bMinX <= maxX && bMaxX >= minX && bMinZ <= maxZ && bMaxZ >= minZ;
+        }
+
         public int getMaxGuards() {
             return 3 + (currentTier * 2);
         }
@@ -159,6 +227,10 @@ public class KingdomData {
         }
 
         public int getMaxFarmers() {
+            return 2 + currentTier;
+        }
+
+        public int getMaxLumberjacks() {
             return 2 + currentTier;
         }
 

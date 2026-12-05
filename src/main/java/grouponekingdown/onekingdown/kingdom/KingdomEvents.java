@@ -8,7 +8,9 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -18,6 +20,7 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import java.util.Optional;
+import java.util.UUID;
 
 public class KingdomEvents {
 
@@ -57,7 +60,6 @@ public class KingdomEvents {
         Optional<KingdomData.Kingdom> existing = manager.getKingdomByPlayer(player.getUUID());
 
         if (existing.isEmpty()) {
-            // Jogador novo: abre a tela de configuracao (Host) ou entrada por codigo (Convidado)
             server.execute(() -> manager.openRoomSetupForPlayer(player));
         } else {
             KingdomNpcManager.syncKingdomNpcs(overworld, existing.get());
@@ -115,12 +117,33 @@ public class KingdomEvents {
         }
     }
 
+    public static void onLivingDeath(LivingDeathEvent event) {
+        if (!(event.getEntity().level() instanceof ServerLevel level)) return;
+
+        Entity entity = event.getEntity();
+        String role = entity.getPersistentData().getString(KingdomNpcManager.TAG_ROLE).orElse("");
+        if (!KingdomNpcManager.ROLE_GUARD_UNIT.equals(role)) return;
+
+        String ownerUuidStr = entity.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
+        if (ownerUuidStr.isEmpty()) return;
+
+        KingdomManager manager = KingdomManager.get();
+        if (manager == null) return;
+
+        try {
+            UUID ownerUuid = UUID.fromString(ownerUuidStr);
+            ServerLevel overworld = level.getServer().overworld();
+            manager.onGuardDied(overworld, ownerUuid);
+        } catch (IllegalArgumentException ignored) {
+        }
+    }
+
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         event.getDispatcher().register(
                 Commands.literal("reino")
                         .executes(ctx -> {
                             ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§6[OneKingdown] Comandos: §f/reino info§7, §f/reino codigo§7, §f/reino casa§7, §f/reino contratar <guarda|mineiro|fazendeiro>§7, §f/reino listar§7, §f/reino addxp <qtd>"
+                                    "§6[OneKingdown] Comandos: §f/reino info§7, §f/reino codigo§7, §f/reino casa§7, §f/reino contratar <guarda|mineiro|fazendeiro|madeireiro>§7, §f/reino listar§7, §f/reino addxp <qtd>"
                             ), false);
                             return 1;
                         })
@@ -152,6 +175,7 @@ public class KingdomEvents {
                                             + "§9Guardas: §f" + k.guardsCount + "/" + k.getMaxGuards()
                                             + " §7| §bMineiros: §f" + k.minersCount + "/" + k.getMaxMiners()
                                             + " §7| §aFazendeiros: §f" + k.farmersCount + "/" + k.getMaxFarmers()
+                                            + " §7| §6Madeireiros: §f" + k.lumberjacksCount + "/" + k.getMaxLumberjacks()
                             ), false);
                             return 1;
                         }))
@@ -170,6 +194,7 @@ public class KingdomEvents {
                                             builder.suggest("guarda");
                                             builder.suggest("mineiro");
                                             builder.suggest("fazendeiro");
+                                            builder.suggest("madeireiro");
                                             return builder.buildFuture();
                                         })
                                         .executes(ctx -> {

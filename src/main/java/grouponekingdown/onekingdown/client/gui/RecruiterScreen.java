@@ -40,6 +40,7 @@ public class RecruiterScreen extends Screen {
             case "GUARD" -> "Lider da Guarda";
             case "MINE" -> "Mestre da Mina";
             case "FARM" -> "Mestre das Fazendas";
+            case "CARPENTER" -> "Mestre Carpinteiro";
             default -> "Contratacao";
         };
     }
@@ -49,6 +50,7 @@ public class RecruiterScreen extends Screen {
             case "GUARD" -> "WARRIOR";
             case "MINE" -> "MINER";
             case "FARM" -> "FARMER";
+            case "CARPENTER" -> "LUMBERJACK";
             default -> "WARRIOR";
         };
     }
@@ -65,8 +67,9 @@ public class RecruiterScreen extends Screen {
 
         int contentX = this.leftPos + 20;
         int contentWidth = GUI_SIZE - 40; // 180px dentro do pergaminho
+        boolean hasTabs = "GUARD".equals(this.recruiterRole) || "CARPENTER".equals(this.recruiterRole);
 
-        // Abas Guerreiro / Arqueiro apenas para o Lider da Guarda
+        // Abas Guerreiro / Arqueiro para o Lider da Guarda
         if ("GUARD".equals(this.recruiterRole)) {
             int tabW = (contentWidth - 4) / 2;
             this.addRenderableWidget(Button.builder(
@@ -84,10 +87,28 @@ public class RecruiterScreen extends Screen {
                         rebuildButtons();
                     }
             ).bounds(contentX + tabW + 4, this.topPos + 74, tabW, 16).build());
+        } else if ("CARPENTER".equals(this.recruiterRole)) {
+            // Abas Madeireiro / Construtor para o Mestre Carpinteiro
+            int tabW = (contentWidth - 4) / 2;
+            this.addRenderableWidget(Button.builder(
+                    Component.literal("LUMBERJACK".equals(selectedUnitType) ? "[Madeireiro]" : "Madeireiro"),
+                    btn -> {
+                        this.selectedUnitType = "LUMBERJACK";
+                        rebuildButtons();
+                    }
+            ).bounds(contentX, this.topPos + 74, tabW, 16).build());
+
+            this.addRenderableWidget(Button.builder(
+                    Component.literal("BUILDER".equals(selectedUnitType) ? "[Construtor]" : "Construtor"),
+                    btn -> {
+                        this.selectedUnitType = "BUILDER";
+                        rebuildButtons();
+                    }
+            ).bounds(contentX + tabW + 4, this.topPos + 74, tabW, 16).build());
         }
 
         // 5 botoes de nivel (Nv. 1 a Nv. 5)
-        int startY = "GUARD".equals(this.recruiterRole) ? this.topPos + 94 : this.topPos + 82;
+        int startY = hasTabs ? this.topPos + 94 : this.topPos + 82;
         for (int level = 1; level <= 5; level++) {
             final int lv = level;
             String label = getLevelLabel(this.selectedUnitType, lv);
@@ -105,11 +126,14 @@ public class RecruiterScreen extends Screen {
 
     private String getLevelLabel(String unitType, int level) {
         int cost = level * 15;
-        boolean isGuard = "WARRIOR".equals(unitType) || "ARCHER".equals(unitType);
+        boolean usesIron = "WARRIOR".equals(unitType)
+                || "ARCHER".equals(unitType)
+                || "LUMBERJACK".equals(unitType)
+                || "BUILDER".equals(unitType);
         boolean isCreative = Minecraft.getInstance().player != null && Minecraft.getInstance().player.isCreative();
-        int available = isGuard ? this.ores : this.wood;
+        int available = usesIron ? this.ores : this.wood;
         String priceColor = (isCreative || available >= cost) ? "§a" : "§c";
-        String currency = isGuard ? "Ferro" : "Mad";
+        String currency = usesIron ? "Ferro" : "Mad";
 
         String tier = switch (level) {
             case 1 -> "ARCHER".equals(unitType) ? "Couro" : "Madeira";

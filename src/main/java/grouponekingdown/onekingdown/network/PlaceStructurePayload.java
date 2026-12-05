@@ -8,6 +8,7 @@ import grouponekingdown.onekingdown.kingdom.KingdomNpcManager;
 import grouponekingdown.onekingdown.structure.BuildableStructure;
 import grouponekingdown.onekingdown.structure.ProgressiveStructureBuilder;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Vec3i;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
@@ -16,6 +17,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
@@ -88,11 +90,39 @@ public record PlaceStructurePayload(
                 return;
             }
 
+            BlockPos targetPos = new BlockPos(payload.x(), payload.y(), payload.z());
+            Rotation rotation = switch (Math.floorMod(payload.rotationSteps(), 4)) {
+                case 1 -> Rotation.CLOCKWISE_90;
+                case 2 -> Rotation.CLOCKWISE_180;
+                case 3 -> Rotation.COUNTERCLOCKWISE_90;
+                default -> Rotation.NONE;
+            };
+
+            int areaMinX = 0, areaMaxX = 0, areaMinZ = 0, areaMaxZ = 0;
+
             if (!structure.perimeterWall) {
                 Identifier structureId = Identifier.fromNamespaceAndPath(Onekingdown.MODID, structure.nbtName);
-                if (overworld.getStructureTemplateManager().get(structureId).isEmpty()) {
+                Optional<StructureTemplate> templateOpt = overworld.getStructureTemplateManager().get(structureId);
+                if (templateOpt.isEmpty()) {
                     player.sendSystemMessage(Component.literal(
                             "§c[General] Nao foi possivel encontrar o arquivo NBT: " + structure.nbtName
+                    ));
+                    return;
+                }
+
+                Vec3i size = templateOpt.get().getSize();
+                boolean rotated90 = (rotation == Rotation.CLOCKWISE_90 || rotation == Rotation.COUNTERCLOCKWISE_90);
+                int effSizeX = rotated90 ? size.getZ() : size.getX();
+                int effSizeZ = rotated90 ? size.getX() : size.getZ();
+
+                areaMinX = targetPos.getX() - (effSizeX / 2);
+                areaMaxX = areaMinX + effSizeX - 1;
+                areaMinZ = targetPos.getZ() - (effSizeZ / 2);
+                areaMaxZ = areaMinZ + effSizeZ - 1;
+
+                if (kingdom.isAreaOccupied(areaMinX, areaMaxX, areaMinZ, areaMaxZ)) {
+                    player.sendSystemMessage(Component.literal(
+                            "§c[Construtor] Ja existe uma construcao nesse local! Escolha outro espaco livre."
                     ));
                     return;
                 }
@@ -121,17 +151,14 @@ public record PlaceStructurePayload(
                 manager.sendHudSnapshot(overworld, player, kingdom);
             }
 
-            BlockPos targetPos = new BlockPos(payload.x(), payload.y(), payload.z());
-            Rotation rotation = switch (Math.floorMod(payload.rotationSteps(), 4)) {
-                case 1 -> Rotation.CLOCKWISE_90;
-                case 2 -> Rotation.CLOCKWISE_180;
-                case 3 -> Rotation.COUNTERCLOCKWISE_90;
-                default -> Rotation.NONE;
-            };
-
             boolean started = ProgressiveStructureBuilder.startConstruction(overworld, kingdom, structure, targetPos, rotation, player);
 
             if (started) {
+                if (!structure.perimeterWall) {
+                    kingdom.registerOccupiedArea(structure.displayName, areaMinX, areaMaxX, areaMinZ, areaMaxZ);
+                    manager.saveToDisk();
+                }
+
                 String costTag = player.isCreative()
                         ? "§7(Criativo)"
                         : "§7(-" + woodCost + " Mad, -" + oreCost + " Min)";

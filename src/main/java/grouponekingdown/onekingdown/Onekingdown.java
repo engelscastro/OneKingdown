@@ -90,6 +90,7 @@ public class Onekingdown {
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onBlockBreak);
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onBlockPlace);
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onRegisterCommands);
+        NeoForge.EVENT_BUS.addListener(KingdomEvents::onLivingDeath);
 
         // Registro do sistema de invasoes e construcao progressiva
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) ->
@@ -97,6 +98,7 @@ public class Onekingdown {
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> {
             InvasionManager.tick(event.getServer().overworld());
             ProgressiveStructureBuilder.tick(event.getServer().overworld());
+            NeoForge.EVENT_BUS.addListener(KingdomEvents::onLivingDeath);
         });
 
         NeoForge.EVENT_BUS.addListener((ServerStartingEvent event) -> InvasionManager.reset());

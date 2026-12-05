@@ -16,10 +16,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class GeneralCommandScreen extends Screen {
-    private static final int PANEL_W = 310;
+    private static final int PANEL_W = 324;
+    private static final int MAX_VISIBLE_ROWS = 6;
+    private static final int ROW_HEIGHT = 24;
 
     private boolean troopsTab = false;
     private int groupSize = 0; // 0 = Todos os guardas
+    private int scrollOffset = 0;
 
     public GeneralCommandScreen() {
         super(Component.literal("Comandos do General"));
@@ -45,6 +48,10 @@ public class GeneralCommandScreen extends Screen {
             }
         }
         return visible;
+    }
+
+    private int getMaxScroll(int totalItems) {
+        return Math.max(0, totalItems - MAX_VISIBLE_ROWS);
     }
 
     @Override
@@ -73,9 +80,18 @@ public class GeneralCommandScreen extends Screen {
         if (!this.troopsTab) {
             int tier = getCurrentTier();
             List<BuildableStructure> visibleStructures = getVisibleStructures();
-            for (int i = 0; i < visibleStructures.size(); i++) {
+            int maxScroll = getMaxScroll(visibleStructures.size());
+            if (scrollOffset > maxScroll) scrollOffset = maxScroll;
+            if (scrollOffset < 0) scrollOffset = 0;
+
+            boolean hasScroll = maxScroll > 0;
+            int btnWidth = hasScroll ? (PANEL_W - 40) : (PANEL_W - 28);
+            int endIdx = Math.min(visibleStructures.size(), scrollOffset + MAX_VISIBLE_ROWS);
+
+            for (int i = scrollOffset; i < endIdx; i++) {
                 BuildableStructure structure = visibleStructures.get(i);
-                int rowY = top + 66 + (i * 24);
+                int rowIndex = i - scrollOffset;
+                int rowY = top + 66 + (rowIndex * ROW_HEIGHT);
                 int woodCost = structure.getWoodCost(tier);
                 int oreCost = structure.getOreCost(tier);
                 String label = "[T" + structure.requiredTier + "] " + structure.displayName
@@ -88,7 +104,7 @@ public class GeneralCommandScreen extends Screen {
                         StructurePlacementManager.startPlacing(structure);
                     }
                     this.onClose();
-                }).bounds(left + 14, rowY, PANEL_W - 28, 20).build());
+                }).bounds(left + 14, rowY, btnWidth, 20).build());
             }
         } else {
             int rowY = top + 56;
@@ -134,12 +150,29 @@ public class GeneralCommandScreen extends Screen {
                 .bounds(left + 95, top + panelH - 26, PANEL_W - 190, 18).build());
     }
 
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (!this.troopsTab) {
+            int maxScroll = getMaxScroll(getVisibleStructures().size());
+            if (maxScroll > 0) {
+                int nextOffset = scrollOffset - (int) Math.signum(scrollY);
+                nextOffset = Math.max(0, Math.min(maxScroll, nextOffset));
+                if (nextOffset != scrollOffset) {
+                    scrollOffset = nextOffset;
+                    this.init();
+                    return true;
+                }
+            }
+        }
+        return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
+    }
+
     private int getPanelHeight() {
         if (this.troopsTab) {
             return 208;
         }
-        int visibleCount = Math.max(1, getVisibleStructures().size());
-        return 100 + (visibleCount * 24);
+        int visibleCount = Math.max(1, Math.min(MAX_VISIBLE_ROWS, getVisibleStructures().size()));
+        return 100 + (visibleCount * ROW_HEIGHT);
     }
 
     @Override
@@ -161,6 +194,23 @@ public class GeneralCommandScreen extends Screen {
                     ? "Criativo | Todas as estruturas liberadas (Tier " + tier + ")"
                     : "Sobrevivencia | Estruturas ate Tier " + tier + " (Inventario + Baus)";
             gui.centeredText(this.font, info, this.width / 2, top + 52, 0xFFFFD700);
+
+            // Barra de rolagem visual
+            List<BuildableStructure> visibleStructures = getVisibleStructures();
+            int total = visibleStructures.size();
+            int maxScroll = getMaxScroll(total);
+            if (maxScroll > 0) {
+                int trackX = left + PANEL_W - 20;
+                int trackY = top + 66;
+                int trackW = 6;
+                int trackH = (MAX_VISIBLE_ROWS * ROW_HEIGHT) - 4;
+
+                gui.fill(trackX, trackY, trackX + trackW, trackY + trackH, 0xFF10131A);
+
+                int thumbH = Math.max(20, (int) ((double) MAX_VISIBLE_ROWS / total * trackH));
+                int thumbY = trackY + (int) ((double) scrollOffset / maxScroll * (trackH - thumbH));
+                gui.fill(trackX, thumbY, trackX + trackW, thumbY + thumbH, 0xFF3399FF);
+            }
         } else {
             int rowY = top + 61;
             gui.text(this.font, "Grupo de Guardas:", left + 14, rowY, 0xFFFFFFFF);

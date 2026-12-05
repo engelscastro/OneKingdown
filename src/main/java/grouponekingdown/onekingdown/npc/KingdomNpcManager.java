@@ -38,10 +38,12 @@ public class KingdomNpcManager {
     public static final String ROLE_GUARD_LEADER = "GUARD_LEADER";
     public static final String ROLE_MINE_MASTER = "MINE_MASTER";
     public static final String ROLE_FARM_MASTER = "FARM_MASTER";
+    public static final String ROLE_CARPENTER_MASTER = "CARPENTER_MASTER";
     public static final String ROLE_BUILDER_UNIT = "BUILDER_UNIT";
     public static final String ROLE_GUARD_UNIT = "GUARD_UNIT";
     public static final String ROLE_MINER_UNIT = "MINER_UNIT";
     public static final String ROLE_FARMER_UNIT = "FARMER_UNIT";
+    public static final String ROLE_LUMBERJACK_UNIT = "LUMBERJACK_UNIT";
     public static final String ROLE_WORKER_UNIT = "WORKER_UNIT"; // Legado
 
     private static Mob createMob(ServerLevel level, String entityId) {
@@ -50,9 +52,6 @@ public class KingdomNpcManager {
         return entity instanceof Mob mob ? mob : null;
     }
 
-    /**
-     * Encontra o primeiro Y seguro (piso solido abaixo e 2 blocos livres para corpo e cabeca).
-     */
     public static int findSafeStandingY(ServerLevel level, int x, int startY, int z) {
         for (int y = startY; y <= startY + 20; y++) {
             BlockPos feet = new BlockPos(x, y, z);
@@ -70,9 +69,6 @@ public class KingdomNpcManager {
         return startY + 1;
     }
 
-    /**
-     * Garante que o Rei, os 3 gerenciadores, o Construtor Real, trabalhadores visuais e guardas ativos existam no reino.
-     */
     public static void syncKingdomNpcs(ServerLevel level, KingdomData.Kingdom kingdom) {
         AABB searchBox = new AABB(
                 kingdom.getMinX() - 16, kingdom.centerY - 30, kingdom.getMinZ() - 16,
@@ -85,10 +81,12 @@ public class KingdomNpcManager {
         boolean hasGuardLeader = false;
         boolean hasMineMaster = false;
         boolean hasFarmMaster = false;
+        boolean hasCarpenterMaster = false;
         boolean hasBuilder = false;
         int currentGuards = 0;
         int currentMiners = 0;
         int currentFarmers = 0;
+        int currentLumberjacks = 0;
 
         int kingY = findSafeStandingY(level, kingdom.centerX, kingdom.centerY, kingdom.centerZ - 1);
         BlockPos barracksPos = kingdom.getBarracksPos();
@@ -97,6 +95,8 @@ public class KingdomNpcManager {
         int mineY = findSafeStandingY(level, minePos.getX(), minePos.getY(), minePos.getZ());
         BlockPos farmPos = kingdom.getFarmPos();
         int farmY = findSafeStandingY(level, farmPos.getX(), farmPos.getY(), farmPos.getZ() + 2);
+        BlockPos carpenterPos = kingdom.getCarpenterPos();
+        int carpenterY = findSafeStandingY(level, carpenterPos.getX(), carpenterPos.getY(), carpenterPos.getZ() - 1);
 
         for (Entity e : existing) {
             if (!e.isAlive()) continue;
@@ -139,6 +139,14 @@ public class KingdomNpcManager {
                     hasFarmMaster = true;
                     e.teleportTo(farmPos.getX() + 0.5, farmY, farmPos.getZ() + 2.0);
                 }
+                case ROLE_CARPENTER_MASTER -> {
+                    if (hasCarpenterMaster) {
+                        e.discard();
+                        continue;
+                    }
+                    hasCarpenterMaster = true;
+                    e.teleportTo(carpenterPos.getX() + 0.5, carpenterY, carpenterPos.getZ() - 0.5);
+                }
                 case ROLE_BUILDER_UNIT -> {
                     if (hasBuilder) {
                         e.discard();
@@ -149,6 +157,7 @@ public class KingdomNpcManager {
                 case ROLE_GUARD_UNIT -> currentGuards++;
                 case ROLE_MINER_UNIT -> currentMiners++;
                 case ROLE_FARMER_UNIT -> currentFarmers++;
+                case ROLE_LUMBERJACK_UNIT -> currentLumberjacks++;
                 case ROLE_WORKER_UNIT -> {
                     String customName = e.hasCustomName() ? e.getCustomName().getString() : "";
                     if (customName.contains("Mineiro")) {
@@ -162,48 +171,49 @@ public class KingdomNpcManager {
             }
         }
 
-        // 1. O Rei (vulneravel a monstros nas invasoes, protegido pelos guardas)
         if (!hasKing) {
             spawnStationaryNpc(level, kingdom, ROLE_KING, "§6§lRei de " + kingdom.ownerName,
                     kingdom.centerX + 0.5, kingY, kingdom.centerZ - 1.0, false);
         }
 
-        // 2. Lider da Guarda (Quartel)
         if (!hasGuardLeader) {
             spawnStationaryNpc(level, kingdom, ROLE_GUARD_LEADER, "§c§lLíder da Guarda",
                     barracksPos.getX() + 0.5, barracksY, barracksPos.getZ() + 0.5, true);
         }
 
-        // 3. Mestre da Mina (Mina)
         if (!hasMineMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_MINE_MASTER, "§b§lMestre da Mina",
                     minePos.getX() + 0.5, mineY, minePos.getZ() + 0.5, true);
         }
 
-        // 4. Mestre da Fazenda (Plantacao)
         if (!hasFarmMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_FARM_MASTER, "§a§lMestre da Fazenda",
                     farmPos.getX() + 0.5, farmY, farmPos.getZ() + 2.0, true);
         }
 
-        // 5. Construtor Real (caminha ate as obras e levanta estruturas/muralha de baixo para cima)
+        if (!hasCarpenterMaster) {
+            spawnStationaryNpc(level, kingdom, ROLE_CARPENTER_MASTER, "§6§lMestre Carpinteiro",
+                    carpenterPos.getX() + 0.5, carpenterY, carpenterPos.getZ() - 0.5, true);
+        }
+
         if (!hasBuilder) {
             spawnBuilderUnit(level, kingdom);
         }
 
-        // 6. Guardas ativos patrulhando o castelo e atacando monstros
         for (int i = currentGuards; i < kingdom.guardsCount; i++) {
             spawnGuardUnit(level, kingdom, i);
         }
 
-        // 7. Mineiros na Mina
         for (int i = currentMiners; i < kingdom.minersCount; i++) {
             spawnLeveledWorker(level, kingdom, "MINER", 1);
         }
 
-        // 8. Fazendeiros na Plantacao
         for (int i = currentFarmers; i < kingdom.farmersCount; i++) {
             spawnLeveledWorker(level, kingdom, "FARMER", 1);
+        }
+
+        for (int i = currentLumberjacks; i < kingdom.lumberjacksCount; i++) {
+            spawnLeveledWorker(level, kingdom, "LUMBERJACK", 1);
         }
     }
 
@@ -227,9 +237,10 @@ public class KingdomNpcManager {
         Mob builder = createMob(level, "villager");
         if (builder == null) return null;
 
-        int bx = kingdom.centerX + 3;
-        int bz = kingdom.centerZ + 2;
-        int by = findSafeStandingY(level, bx, kingdom.centerY, bz);
+        BlockPos carpenterPos = kingdom.getCarpenterPos();
+        int bx = carpenterPos.getX() - 1;
+        int bz = carpenterPos.getZ();
+        int by = findSafeStandingY(level, bx, carpenterPos.getY(), bz);
 
         builder.setPos(bx + 0.5, by, bz + 0.5);
         builder.setCustomName(Component.literal("§6§lConstrutor Real"));
@@ -286,9 +297,6 @@ public class KingdomNpcManager {
         level.addFreshEntity(guard);
     }
 
-    /**
-     * Trata clique direito do General nos NPCs gerenciadores, no Construtor ou no Rei.
-     */
     public static boolean handleNpcInteract(ServerLevel overworld, ServerPlayer player, Entity target) {
         String role = target.getPersistentData().getString(TAG_ROLE).orElse("");
         if (role.isEmpty()) return false;
@@ -329,6 +337,7 @@ public class KingdomNpcManager {
             case ROLE_GUARD_LEADER -> openRecruiterGui(player, "GUARD");
             case ROLE_MINE_MASTER -> openRecruiterGui(player, "MINE");
             case ROLE_FARM_MASTER -> openRecruiterGui(player, "FARM");
+            case ROLE_CARPENTER_MASTER -> openRecruiterGui(player, "CARPENTER");
         }
         return true;
     }
@@ -559,6 +568,42 @@ public class KingdomNpcManager {
                 manager.sendHudSnapshot(overworld, player, kingdom);
                 player.sendSystemMessage(Component.literal("§a[Plantacao] Fazendeiro Nv." + clampedLevel + " contratado!"));
             }
+            case "LUMBERJACK" -> {
+                if (kingdom.lumberjacksCount >= kingdom.getMaxLumberjacks()) {
+                    player.sendSystemMessage(Component.literal("§c[Carpintaria] Limite maximo de madeireiros atingido (" + kingdom.getMaxLumberjacks() + ")."));
+                    return;
+                }
+                if (!player.isCreative()) {
+                    if (countItem(player, Items.IRON_INGOT) < cost) {
+                        player.sendSystemMessage(Component.literal("§c[Carpintaria] Voce precisa de §f" + cost + " Barras de Ferro§c no inventario!"));
+                        return;
+                    }
+                    consumeItem(player, Items.IRON_INGOT, cost);
+                }
+                kingdom.lumberjacksCount++;
+                spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", clampedLevel);
+                manager.saveToDisk();
+                manager.sendHudSnapshot(overworld, player, kingdom);
+                player.sendSystemMessage(Component.literal("§6[Carpintaria] Madeireiro Nv." + clampedLevel + " contratado!"));
+            }
+            case "BUILDER" -> {
+                if (!player.isCreative()) {
+                    if (countItem(player, Items.IRON_INGOT) < cost) {
+                        player.sendSystemMessage(Component.literal("§c[Carpintaria] Voce precisa de §f" + cost + " Barras de Ferro§c no inventario!"));
+                        return;
+                    }
+                    consumeItem(player, Items.IRON_INGOT, cost);
+                }
+                Mob builder = getOrSpawnBuilder(overworld, kingdom);
+                if (builder != null) {
+                    builder.setCustomName(Component.literal("§6§lConstrutor Real Nv." + clampedLevel));
+                    builder.getPersistentData().putInt(TAG_LEVEL, clampedLevel);
+                    equipUnitByLevel(builder, "MINER", clampedLevel);
+                }
+                manager.saveToDisk();
+                manager.sendHudSnapshot(overworld, player, kingdom);
+                player.sendSystemMessage(Component.literal("§6[Carpintaria] Construtor Real Nv." + clampedLevel + " contratado/evoluido!"));
+            }
         }
     }
 
@@ -591,10 +636,12 @@ public class KingdomNpcManager {
         if (worker == null) return;
 
         boolean isMiner = "MINER".equals(unitType);
-        BlockPos base = isMiner ? kingdom.getMinePos() : kingdom.getFarmPos();
+        boolean isLumberjack = "LUMBERJACK".equals(unitType);
+        BlockPos base = isMiner ? kingdom.getMinePos()
+                : (isLumberjack ? kingdom.getCarpenterPos() : kingdom.getFarmPos());
         int wy = findSafeStandingY(level, base.getX() + 1, base.getY(), base.getZ() + 1);
         worker.setPos(base.getX() + 1.5, wy, base.getZ() + 1.5);
-        String label = (isMiner ? "§7Mineiro" : "§2Fazendeiro") + " Nv." + unitLevel;
+        String label = (isMiner ? "§7Mineiro" : (isLumberjack ? "§6Madeireiro" : "§2Fazendeiro")) + " Nv." + unitLevel;
         worker.setCustomName(Component.literal(label));
         worker.setCustomNameVisible(true);
         worker.setPersistenceRequired();
@@ -602,7 +649,7 @@ public class KingdomNpcManager {
         equipUnitByLevel(worker, unitType, unitLevel);
 
         CompoundTag tag = worker.getPersistentData();
-        tag.putString(TAG_ROLE, isMiner ? ROLE_MINER_UNIT : ROLE_FARMER_UNIT);
+        tag.putString(TAG_ROLE, isMiner ? ROLE_MINER_UNIT : (isLumberjack ? ROLE_LUMBERJACK_UNIT : ROLE_FARMER_UNIT));
         tag.putString(TAG_OWNER, kingdom.ownerUuid);
         tag.putBoolean(TAG_PROTECTED, true);
         tag.putInt(TAG_LEVEL, unitLevel);
@@ -633,6 +680,13 @@ public class KingdomNpcManager {
                 case 3 -> Items.IRON_HOE;
                 case 4 -> Items.DIAMOND_HOE;
                 default -> Items.NETHERITE_HOE;
+            };
+            case "LUMBERJACK" -> switch (level) {
+                case 1 -> Items.WOODEN_AXE;
+                case 2 -> Items.STONE_AXE;
+                case 3 -> Items.IRON_AXE;
+                case 4 -> Items.DIAMOND_AXE;
+                default -> Items.NETHERITE_AXE;
             };
             default -> Items.WOODEN_SWORD;
         };
@@ -714,13 +768,28 @@ public class KingdomNpcManager {
                 manager.sendHudSnapshot(overworld, player, kingdom);
                 player.sendSystemMessage(Component.literal("§a[Plantacao] Novo Fazendeiro/Cacador contratado! Total: " + kingdom.farmersCount + "/" + kingdom.getMaxFarmers()));
             }
-            default -> player.sendSystemMessage(Component.literal("§cUse: /reino contratar <guarda|mineiro|fazendeiro>"));
+            case "madeireiro" -> {
+                if (kingdom.lumberjacksCount >= kingdom.getMaxLumberjacks()) {
+                    player.sendSystemMessage(Component.literal("§c[Carpintaria] Limite maximo de madeireiros atingido para o Tier atual (" + kingdom.getMaxLumberjacks() + ")."));
+                    return;
+                }
+                if (!player.isCreative()) {
+                    if (countItem(player, Items.IRON_INGOT) < 3) {
+                        player.sendSystemMessage(Component.literal("§c[Carpintaria] Voce precisa de §f3 Barras de Ferro§c para o machado do madeireiro!"));
+                        return;
+                    }
+                    consumeItem(player, Items.IRON_INGOT, 3);
+                }
+                kingdom.lumberjacksCount++;
+                syncKingdomNpcs(overworld, kingdom);
+                manager.saveToDisk();
+                manager.sendHudSnapshot(overworld, player, kingdom);
+                player.sendSystemMessage(Component.literal("§6[Carpintaria] Novo Madeireiro contratado! Total: " + kingdom.lumberjacksCount + "/" + kingdom.getMaxLumberjacks()));
+            }
+            default -> player.sendSystemMessage(Component.literal("§cUse: /reino contratar <guarda|mineiro|fazendeiro|madeireiro>"));
         }
     }
 
-    /**
-     * Executado periodicamente: deposita os recursos minerados, colhidos e madeira nos baus de cada construcao.
-     */
     public static void produceKingdomResources(ServerLevel overworld, KingdomData.Kingdom kingdom) {
         if (kingdom.minersCount > 0) {
             depositNear(overworld, kingdom.getMinePos(), new ItemStack(Items.COBBLESTONE, kingdom.minersCount * 2));
@@ -736,9 +805,15 @@ public class KingdomNpcManager {
         if (kingdom.farmersCount > 0) {
             depositNear(overworld, kingdom.getFarmPos(), new ItemStack(Items.WHEAT, kingdom.farmersCount * 2));
             depositNear(overworld, kingdom.getFarmPos(), new ItemStack(Items.BREAD, kingdom.farmersCount));
-            depositNear(overworld, kingdom.getFarmPos(), new ItemStack(Items.OAK_LOG, kingdom.farmersCount));
             if (overworld.getRandom().nextFloat() < 0.60f) {
                 depositNear(overworld, kingdom.getFarmPos(), new ItemStack(Items.COOKED_BEEF, kingdom.farmersCount));
+            }
+        }
+
+        if (kingdom.lumberjacksCount > 0) {
+            depositNear(overworld, kingdom.getCarpenterPos(), new ItemStack(Items.OAK_LOG, kingdom.lumberjacksCount * 2));
+            if (overworld.getRandom().nextFloat() < 0.50f) {
+                depositNear(overworld, kingdom.getCarpenterPos(), new ItemStack(Items.OAK_PLANKS, kingdom.lumberjacksCount * 2));
             }
         }
     }
@@ -888,9 +963,6 @@ public class KingdomNpcManager {
         ));
     }
 
-    /**
-     * Mantem os guardas executando suas ordens ativas (caminhada longa sem teleporte, patrulha ao redor do reino e seguir o General).
-     */
     public static void tickTroopOrders(ServerLevel overworld, KingdomData.Kingdom kingdom, ServerPlayer general) {
         AABB searchBox = new AABB(
                 Math.min(kingdom.getMinX(), general.getBlockX()) - 96, kingdom.centerY - 30, Math.min(kingdom.getMinZ(), general.getBlockZ()) - 96,
@@ -964,9 +1036,6 @@ public class KingdomNpcManager {
         }
     }
 
-    /**
-     * Caminha em passos de ate 20 blocos para que o pathfinding vanilla funcione em longas distancias sem teleporte.
-     */
     public static void moveNpcStepToward(ServerLevel level, Mob npc, double tx, double ty, double tz, double speed) {
         double dx = tx - npc.getX();
         double dz = tz - npc.getZ();

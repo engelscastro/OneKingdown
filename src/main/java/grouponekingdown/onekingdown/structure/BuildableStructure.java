@@ -3,9 +3,16 @@ package grouponekingdown.onekingdown.structure;
 public enum BuildableStructure {
     // nome, arquivo .nbt, sizeX, sizeY, sizeZ, yOffset, tempoSeg, tierMinimo, madeiraBase, minerioBase, isPerimeterWall
     CITY_WALL("Muralha da Cidade", "", 120, 7, 120, 0, 35, 1, 30, 50, true),
+    HOUSE_NV1("Casa Nv.1", "house_nv1", 11, 9, 11, 0, 6, 1, 15, 5, false),
     FARM_NV2("Fazenda Nv.2", "farm_house_nv2_by_potatoplaysgames", 15, 10, 15, 0, 8, 2, 20, 10, false),
-    CASTLE_NV3("Castelo Nv.3", "castelo_nv3", 25, 22, 25, -1, 25, 3, 45, 40, false),
-    FARM_NV4("Fazenda Nv.4", "farm_house_nv4_by_norcik1", 21, 14, 21, 0, 15, 4, 35, 20, false);
+    CASTLE_NV3("Castelo Nv.3", "castelo_nv3", 25, 22, 25, 0, 25, 3, 45, 40, false),
+    STABLE_NV3("Estábulo Nv.3", "estabulo_nv3", 15, 10, 15, 0, 12, 3, 25, 10, false),
+    WORKSHOP_NV3("Oficina Nv.3", "workshop_nv3", 17, 12, 17, 0, 14, 3, 30, 15, false),
+    CASTLE_NV4("Castelo Nv.4", "castelo_nv4", 31, 28, 31, 0, 35, 4, 60, 55, false),
+    FARM_NV4("Fazenda Nv.4", "farm_house_nv4_by_norcik1", 21, 14, 21, 0, 15, 4, 35, 20, false),
+    CASTLE_NV5("Castelo Nv.5", "castelo_nv5", 37, 34, 37, 0, 45, 5, 80, 75, false),
+    FARM_NV5("Fazenda Nv.5", "farm_house_nv5", 25, 16, 25, 0, 20, 5, 45, 25, false),
+    DARK_FORTRESS("Fortaleza Sombria", "dark_fortress_by_matheus", 45, 36, 45, 0, 55, 5, 100, 90, false);
 
     public final String displayName;
     public final String nbtName;

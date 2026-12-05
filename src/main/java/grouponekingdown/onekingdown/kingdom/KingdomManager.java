@@ -9,6 +9,7 @@ import grouponekingdown.onekingdown.network.KingDialoguePayload;
 import grouponekingdown.onekingdown.network.OpenRoomSetupPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket;
@@ -31,7 +32,9 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -393,11 +396,15 @@ public class KingdomManager {
     }
 
     /**
-     * Encontra e trava uma formacao circular rigida (centro + todos os slots) em terra firme no nivel do mar.
-     * Todos os reinos ficam exatamente a mesma distancia (room.kingdomSpacing) do centro e igualmente espacados.
+     * Encontra e trava uma formacao circular rigida (centro + todos os slots) em terra firme no nivel do mar,
+     * usando consulta direta ao ChunkGenerator/NoiseBiome (sem gerar chunks sincronamente).
      */
     private static void ensureRoomFormationInitialized(ServerLevel level, KingdomData.Room room) {
         if (room.centerInitialized) return;
+
+        long startMs = System.currentTimeMillis();
+        ChunkGenerator generator = level.getChunkSource().getGenerator();
+        RandomState randomState = level.getChunkSource().randomState();
 
         int roomOriginX = (room.roomId - 1) * Config.roomSpacing;
         int roomOriginZ = 0;
@@ -430,9 +437,7 @@ public class KingdomManager {
             int cx = center[0];
             int cz = center[1];
 
-            level.getChunk(cx >> 4, cz >> 4);
-            int cy = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx, cz);
-            int centerPenalty = getSpotPenalty(level, cx, cy, cz);
+            int centerPenalty = getFastSpotPenalty(level, generator, randomState, cx, cz);
             if (centerPenalty >= bestPenalty) continue;
 
             for (int step = 0; step < angleSteps; step++) {
@@ -444,12 +449,9 @@ public class KingdomManager {
                     int sx = pos[0];
                     int sz = pos[1];
 
-                    level.getChunk(sx >> 4, sz >> 4);
-                    int sy = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, sx, sz);
-                    int slotPenalty = getSpotPenalty(level, sx, sy, sz);
-
+                    int slotPenalty = getFastSpotPenalty(level, generator, randomState, sx, sz);
                     if (slotPenalty < 10000) {
-                        slotPenalty += getCornersPenalty(level, sx, sz);
+                        slotPenalty += getFastCornersPenalty(level, generator, randomState, sx, sz);
                     }
 
                     totalPenalty += slotPenalty;
@@ -474,13 +476,16 @@ public class KingdomManager {
         room.circleBaseAngle = bestBaseAngle;
         room.centerInitialized = true;
 
+        LOGGER.info("Formacao circular da Sala #{} calculada em {}ms (centro={}, {}, penalidade={})",
+                room.roomId, System.currentTimeMillis() - startMs, bestCenterX, bestCenterZ, bestPenalty);
+
         KingdomManager manager = get();
         if (manager != null) {
             manager.saveToDisk();
         }
     }
 
-    private static int getCornersPenalty(ServerLevel level, int x, int z) {
+    private static int getFastCornersPenalty(ServerLevel level, ChunkGenerator generator, RandomState randomState, int x, int z) {
         int penalty = 0;
         int half = Math.max(12, Config.kingdomSideSize / 2);
         int[][] corners = {
@@ -490,38 +495,44 @@ public class KingdomManager {
                 {x + half, z + half}
         };
         for (int[] c : corners) {
-            level.getChunk(c[0] >> 4, c[1] >> 4);
-            int cy = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c[0], c[1]);
-            if (isSeaOrWaterAt(level, c[0], cy, c[1])) {
+            int surfaceY = generator.getBaseHeight(c[0], c[1], Heightmap.Types.WORLD_SURFACE_WG, level, randomState);
+            int oceanFloorY = generator.getBaseHeight(c[0], c[1], Heightmap.Types.OCEAN_FLOOR_WG, level, randomState);
+            if (isFastWaterOrOcean(level, c[0], c[1], surfaceY, oceanFloorY)) {
                 penalty += 2500;
-            } else if (cy > MAX_CORNER_Y) {
-                penalty += (cy - MAX_CORNER_Y) * 10;
+            } else if (surfaceY > MAX_CORNER_Y) {
+                penalty += (surfaceY - MAX_CORNER_Y) * 10;
             }
         }
         return penalty;
     }
 
-    private static boolean isSeaOrWaterAt(ServerLevel level, int x, int y, int z) {
-        BlockPos surfacePos = new BlockPos(x, y - 1, z);
-        if (!level.getFluidState(surfacePos).isEmpty() || !level.getFluidState(surfacePos.above()).isEmpty()) {
-            return true;
-        }
-        Holder<Biome> biomeHolder = level.getBiome(surfacePos);
-        String biomeName = biomeHolder.getRegisteredName().toLowerCase(Locale.ROOT);
-        return biomeName.contains("ocean");
-    }
+    private static int getFastSpotPenalty(ServerLevel level, ChunkGenerator generator, RandomState randomState, int x, int z) {
+        int surfaceY = generator.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, level, randomState);
+        int oceanFloorY = generator.getBaseHeight(x, z, Heightmap.Types.OCEAN_FLOOR_WG, level, randomState);
 
-    private static int getSpotPenalty(ServerLevel level, int x, int y, int z) {
         int penalty = 0;
-        if (isSeaOrWaterAt(level, x, y, z)) {
+        if (isFastWaterOrOcean(level, x, z, surfaceY, oceanFloorY)) {
             penalty += 10000;
         }
-        if (y > MAX_KINGDOM_Y) {
-            penalty += (y - MAX_KINGDOM_Y) * 15;
-        } else if (y < MIN_KINGDOM_Y) {
-            penalty += (MIN_KINGDOM_Y - y) * 15;
+        if (surfaceY > MAX_KINGDOM_Y) {
+            penalty += (surfaceY - MAX_KINGDOM_Y) * 15;
+        } else if (surfaceY < MIN_KINGDOM_Y) {
+            penalty += (MIN_KINGDOM_Y - surfaceY) * 15;
         }
         return penalty;
+    }
+
+    private static boolean isFastWaterOrOcean(ServerLevel level, int x, int z, int surfaceY, int oceanFloorY) {
+        if (oceanFloorY < SEA_LEVEL_Y || oceanFloorY < surfaceY) {
+            return true;
+        }
+        Holder<Biome> biomeHolder = level.getUncachedNoiseBiome(
+                QuartPos.fromBlock(x),
+                QuartPos.fromBlock(SEA_LEVEL_Y),
+                QuartPos.fromBlock(z)
+        );
+        String biomeName = biomeHolder.getRegisteredName().toLowerCase(Locale.ROOT);
+        return biomeName.contains("ocean") || biomeName.contains("river");
     }
 
     /**
@@ -1010,5 +1021,17 @@ public class KingdomManager {
                 true
         );
         sendHudSnapshot(overworld, player, kingdom);
+    }
+    public void onGuardDied(ServerLevel overworld, UUID ownerUuid) {
+        getKingdomByPlayer(ownerUuid).ifPresent(kingdom -> {
+            if (kingdom.guardsCount > 0) {
+                kingdom.guardsCount--;
+                saveToDisk();
+                ServerPlayer owner = overworld.getServer().getPlayerList().getPlayer(ownerUuid);
+                if (owner != null) {
+                    sendHudSnapshot(overworld, owner, kingdom);
+                }
+            }
+        });
     }
 }
