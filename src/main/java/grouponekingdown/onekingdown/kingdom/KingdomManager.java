@@ -777,6 +777,15 @@ public class KingdomManager {
             player.sendSystemMessage(Component.literal("§e[OneKingdown] Seu reino subiu para o Nivel " + kingdom.level + "!"));
         }
 
+        BlockPos invasionOrigin = getRoom(kingdom.roomId)
+                .map(r -> getRoomCenterPos(overworld, r))
+                .orElse(new BlockPos(kingdom.centerX, kingdom.centerY, kingdom.centerZ));
+
+        // Dispara a Invasao Orc Nv. 1 ao atingir o Nivel 7 (antes do Tier 2)
+        if (previousLevel < 7 && kingdom.level >= 7) {
+            InvasionManager.onKingdomLevelReached(overworld, invasionOrigin, 7);
+        }
+
         if (upgraded) {
             CastleStructureBuilder.buildOrUpgradeCastle(overworld, kingdom);
             KingdomNpcManager.syncKingdomNpcs(overworld, kingdom);
@@ -789,10 +798,6 @@ public class KingdomManager {
                     "Nosso castelo evoluiu para o Tier " + kingdom.currentTier + "!",
                     100
             ));
-
-            BlockPos invasionOrigin = getRoom(kingdom.roomId)
-                    .map(r -> getRoomCenterPos(overworld, r))
-                    .orElse(new BlockPos(kingdom.centerX, kingdom.centerY, kingdom.centerZ));
 
             InvasionManager.onCastleTierReached(
                     overworld,

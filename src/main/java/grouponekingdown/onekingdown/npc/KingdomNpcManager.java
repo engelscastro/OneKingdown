@@ -33,6 +33,12 @@ public class KingdomNpcManager {
     public static final String TAG_OWNER = "onekingdown_owner";
     public static final String TAG_PROTECTED = "onekingdown_protected";
     public static final String TAG_LEVEL = "onekingdown_level";
+    public static final String TAG_STATUS = "onekingdown_status";
+    public static final String TAG_BASE_NAME = "onekingdown_base_name";
+
+    public static final String STATUS_IDLE = "IDLE";
+    public static final String STATUS_GUARDING = "GUARDING";
+    public static final String STATUS_PATROLLING = "PATROLLING";
 
     public static final String ROLE_KING = "KING";
     public static final String ROLE_GUARD_LEADER = "GUARD_LEADER";
@@ -45,6 +51,43 @@ public class KingdomNpcManager {
     public static final String ROLE_FARMER_UNIT = "FARMER_UNIT";
     public static final String ROLE_LUMBERJACK_UNIT = "LUMBERJACK_UNIT";
     public static final String ROLE_WORKER_UNIT = "WORKER_UNIT"; // Legado
+
+    public static String getGuardStatus(Mob guard) {
+        String status = guard.getPersistentData().getString(TAG_STATUS).orElse("");
+        return status.isEmpty() ? STATUS_IDLE : status;
+    }
+
+    private static int getGuardStatusPriority(Mob guard) {
+        return switch (getGuardStatus(guard)) {
+            case STATUS_IDLE -> 0;       // Sempre selecionados primeiro
+            case STATUS_GUARDING -> 1;   // Depois os que estao em guarda
+            case STATUS_PATROLLING -> 2; // Por ultimo os que estao patrulhando
+            default -> 0;
+        };
+    }
+
+    public static void setGuardStatus(Mob guard, String status) {
+        CompoundTag data = guard.getPersistentData();
+        data.putString(TAG_STATUS, status);
+
+        String baseName = data.getString(TAG_BASE_NAME).orElse("");
+        if (baseName.isEmpty()) {
+            baseName = guard.hasCustomName() ? guard.getCustomName().getString() : "§9Guarda Real";
+            int bracketIdx = baseName.indexOf(" [");
+            if (bracketIdx > 0) {
+                baseName = baseName.substring(0, bracketIdx).trim();
+            }
+            data.putString(TAG_BASE_NAME, baseName);
+        }
+
+        String suffix = switch (status) {
+            case STATUS_PATROLLING -> " §b[Patrulhando]";
+            case STATUS_GUARDING -> " §e[Em Guarda]";
+            default -> " §7[Ocioso]";
+        };
+        guard.setCustomName(Component.literal(baseName + suffix));
+        guard.setCustomNameVisible(true);
+    }
 
     private static Mob createMob(ServerLevel level, String entityId) {
         EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.fromNamespaceAndPath("minecraft", entityId));
@@ -285,14 +328,14 @@ public class KingdomNpcManager {
         int gz = kingdom.centerZ + 4;
         int gy = findSafeStandingY(level, gx, kingdom.centerY, gz);
         guard.setPos(gx + 0.5, gy, gz + 0.5);
-        guard.setCustomName(Component.literal("§9Guarda Real"));
-        guard.setCustomNameVisible(true);
         guard.setPersistenceRequired();
         equipUnitByLevel(guard, "WARRIOR", 1);
 
         CompoundTag tag = guard.getPersistentData();
         tag.putString(TAG_ROLE, ROLE_GUARD_UNIT);
         tag.putString(TAG_OWNER, kingdom.ownerUuid);
+        tag.putString(TAG_BASE_NAME, "§9Guarda Real");
+        setGuardStatus(guard, STATUS_IDLE);
 
         level.addFreshEntity(guard);
     }
@@ -617,8 +660,6 @@ public class KingdomNpcManager {
         int gy = findSafeStandingY(level, gx, kingdom.centerY, gz);
         guard.setPos(gx + 0.5, gy, gz + 0.5);
         String label = ("ARCHER".equals(unitType) ? "§9Arqueiro" : "§9Guerreiro") + " Nv." + unitLevel;
-        guard.setCustomName(Component.literal(label));
-        guard.setCustomNameVisible(true);
         guard.setPersistenceRequired();
 
         equipUnitByLevel(guard, unitType, unitLevel);
@@ -627,6 +668,8 @@ public class KingdomNpcManager {
         tag.putString(TAG_ROLE, ROLE_GUARD_UNIT);
         tag.putString(TAG_OWNER, kingdom.ownerUuid);
         tag.putInt(TAG_LEVEL, unitLevel);
+        tag.putString(TAG_BASE_NAME, label);
+        setGuardStatus(guard, STATUS_IDLE);
 
         level.addFreshEntity(guard);
     }
@@ -899,7 +942,10 @@ public class KingdomNpcManager {
             return;
         }
 
-        guards.sort(java.util.Comparator.comparingDouble(g -> g.distanceToSqr(general)));
+        // Prioriza primeiro os guardas OCIOSOS, depois EM GUARDA, depois PATRULHANDO (desempate por distancia)
+        guards.sort(java.util.Comparator
+                .comparingInt(KingdomNpcManager::getGuardStatusPriority)
+                .thenComparingDouble(g -> g.distanceToSqr(general)));
 
         int targetCount = (groupSize <= 0) ? guards.size() : Math.min(groupSize, guards.size());
         List<Mob> selected = guards.subList(0, targetCount);
@@ -907,10 +953,17 @@ public class KingdomNpcManager {
         int sideLen = (kingdom.getMaxX() - 2) - (kingdom.getMinX() + 2);
         int perimeter = Math.max(4, sideLen * 4);
 
+        String newStatus = switch (order) {
+            case "SURROUND" -> STATUS_PATROLLING;
+            case "KING", "GOTO_GENERAL", "FOLLOW_GENERAL" -> STATUS_GUARDING;
+            default -> STATUS_IDLE;
+        };
+
         for (int i = 0; i < selected.size(); i++) {
             Mob guard = selected.get(i);
             CompoundTag data = guard.getPersistentData();
             data.putString("onekingdown_order", order);
+            setGuardStatus(guard, newStatus);
 
             switch (order) {
                 case "KING" -> {

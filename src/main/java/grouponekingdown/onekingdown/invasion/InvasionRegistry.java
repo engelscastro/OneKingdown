@@ -1,5 +1,6 @@
 package grouponekingdown.onekingdown.invasion;
 
+import grouponekingdown.onekingdown.npc.ModEntities;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.BossEvent;
@@ -15,6 +16,21 @@ import java.util.function.Supplier;
 
 public final class InvasionRegistry {
     private static final Map<String, InvasionDefinition> INVASIONS = new LinkedHashMap<>();
+
+    public static final InvasionDefinition ORC_INVASION_LV1 = register(new InvasionDefinition(
+            "orc_invasion_lv1",
+            "Invasão Orc Nv. 1",
+            null, // Sem estrutura .nbt
+            -1,   // Não dispara por Tier (dispara no Nível 7 do reino)
+            2,    // 2 ondas
+            5,    // 5 inimigos na onda 1
+            BossEvent.BossBarColor.GREEN,
+            List.of(
+                    ModEntities.ORC_NV1::get,
+                    ModEntities.FERA_DO_PANTANO::get,
+                    ModEntities.VERME::get
+            )
+    ));
 
     public static final InvasionDefinition INFERNAL_CITADEL = register(new InvasionDefinition(
             "infernal_citadel",

@@ -9,8 +9,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -114,6 +116,31 @@ public class KingdomEvents {
             player.sendSystemMessage(Component.literal(
                     "§c[OneKingdown] Voce nao pode construir no reino de " + ownerKingdom.get().ownerName + "!"
             ));
+        }
+    }
+
+    public static void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
+        Entity attacker = event.getSource().getEntity();
+        if (attacker == null) return;
+
+        String attackerOwner = attacker.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
+        if (attackerOwner.isEmpty()) return;
+
+        Entity victim = event.getEntity();
+
+        boolean isOwnerPlayer = victim.getUUID().toString().equals(attackerOwner);
+        String victimOwner = victim.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
+        boolean isSameKingdomNpc = attackerOwner.equals(victimOwner);
+
+        if (isOwnerPlayer || isSameKingdomNpc) {
+            event.setCanceled(true);
+
+            if (attacker instanceof Mob attackerMob && attackerMob.getTarget() == victim) {
+                attackerMob.setTarget(null);
+            }
+            if (victim instanceof Mob victimMob && victimMob.getTarget() == attacker) {
+                victimMob.setTarget(null);
+            }
         }
     }
 

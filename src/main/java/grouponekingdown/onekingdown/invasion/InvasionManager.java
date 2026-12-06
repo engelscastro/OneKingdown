@@ -70,13 +70,17 @@ public final class InvasionManager {
 
     private InvasionManager() {}
 
-    /**
-     * Chamado quando o castelo de qualquer reino sobe de tier.
-     */
     public static void onCastleTierReached(ServerLevel level, BlockPos centerPos, int newTier) {
         if (isRunning()) return;
         InvasionRegistry.getByCastleTier(newTier)
                 .ifPresent(def -> startInvasion(level, centerPos, def));
+    }
+
+    public static void onKingdomLevelReached(ServerLevel level, BlockPos centerPos, int newLevel) {
+        if (isRunning()) return;
+        if (newLevel == 7) {
+            startInvasion(level, centerPos, InvasionRegistry.ORC_INVASION_LV1);
+        }
     }
 
     public static boolean startInvasion(ServerLevel level, BlockPos originPos, InvasionDefinition definition) {
@@ -163,11 +167,17 @@ public final class InvasionManager {
 
     private static BlockPos resolveCenteredGroundPos(ServerLevel level, BlockPos origin) {
         level.getChunk(origin.getX() >> 4, origin.getZ() >> 4);
-        int y = Math.max(level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, origin.getX(), origin.getZ()), 64);
-        return new BlockPos(origin.getX(), y, origin.getZ());
+        return new BlockPos(origin.getX(), level.getSeaLevel(), origin.getZ());
     }
 
     private static boolean placeCenteredStructureWithFoundation(ServerLevel level, BlockPos centerPos, InvasionDefinition definition) {
+        if (definition.structureId() == null) {
+            citadelPlaceOrigin = null;
+            citadelSize = null;
+            savedOriginalBlocks.clear();
+            return true;
+        }
+
         Optional<StructureTemplate> templateOpt = level.getStructureTemplateManager().get(definition.structureId());
         if (templateOpt.isEmpty()) {
             return false;
@@ -190,56 +200,43 @@ public final class InvasionManager {
         int minZ = placeOrigin.getZ();
         int maxZ = placeOrigin.getZ() + Math.max(0, size.getZ() - 1);
         int baseY = placeOrigin.getY();
-        int minFillY = Math.max(level.getMinY(), baseY - 24);
 
-        BlockState foundationBlock = Blocks.BLACKSTONE.defaultBlockState();
+        // Pre-carrega todos os chunks da cidadela uma unica vez
+        for (int cx = (minX >> 4); cx <= (maxX >> 4); cx++) {
+            for (int cz = (minZ >> 4); cz <= (maxZ >> 4); cz++) {
+                ensureChunkForced(level, cx, cz);
+                level.getChunk(cx, cz);
+            }
+        }
+
         BlockState airBlock = Blocks.AIR.defaultBlockState();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
-        // 1. Salva terreno original, limpa espaco acima e preenche fundacao ate o chao solido
+        // 1. Limpa apenas blocos nao-ar a partir do nivel do mar (baseY) para cima, sem tocar em nada abaixo
         for (int x = minX; x <= maxX; x++) {
             for (int z = minZ; z <= maxZ; z++) {
-                level.getChunk(x >> 4, z >> 4);
                 int worldTopY = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-                int clearTopY = Math.max(baseY + size.getY() + 4, worldTopY + 2);
+                int clearTopY = Math.min(worldTopY + 1, baseY + size.getY() + 2);
 
                 for (int y = clearTopY; y >= baseY; y--) {
                     pos.set(x, y, z);
                     BlockState prev = level.getBlockState(pos);
-                    savedOriginalBlocks.putIfAbsent(pos.immutable(), prev);
                     if (!prev.isAir()) {
+                        savedOriginalBlocks.putIfAbsent(pos.immutable(), prev);
+                        level.removeBlockEntity(pos);
                         level.setBlock(pos, airBlock, FAST_BLOCK_FLAGS);
-                    }
-                }
-
-                // Fundacao abaixo da estrutura ate encontrar terreno solido natural
-                for (int y = baseY - 1; y >= minFillY; y--) {
-                    pos.set(x, y, z);
-                    BlockState existing = level.getBlockState(pos);
-                    if (y == baseY - 1) {
-                        savedOriginalBlocks.putIfAbsent(pos.immutable(), existing);
-                        level.setBlock(pos, foundationBlock, FAST_BLOCK_FLAGS);
-                    } else {
-                        boolean needsFill = existing.isAir()
-                                || !existing.getFluidState().isEmpty()
-                                || existing.canBeReplaced();
-                        if (!needsFill) {
-                            break;
-                        }
-                        savedOriginalBlocks.putIfAbsent(pos.immutable(), existing);
-                        level.setBlock(pos, foundationBlock, FAST_BLOCK_FLAGS);
                     }
                 }
             }
         }
 
-        // 2. Coloca o .nbt da cidadela invasora
+        // 2. Coloca o .nbt da cidadela com flags leves (sem atualizacao em cascata de vizinhos)
         StructurePlaceSettings settings = new StructurePlaceSettings()
                 .setMirror(Mirror.NONE)
                 .setRotation(Rotation.NONE)
                 .setIgnoreEntities(true);
 
-        template.placeInWorld(level, placeOrigin, placeOrigin, settings, level.getRandom(), Block.UPDATE_CLIENTS);
+        template.placeInWorld(level, placeOrigin, placeOrigin, settings, level.getRandom(), FAST_BLOCK_FLAGS);
 
         clearDroppedItemsInCitadel(level);
         return true;
@@ -248,8 +245,32 @@ public final class InvasionManager {
     private static void restoreCitadelTerrain(ServerLevel level) {
         if (citadelPlaceOrigin != null && citadelSize != null) {
             clearDroppedItemsInCitadel(level);
+
+            int minX = citadelPlaceOrigin.getX();
+            int maxX = citadelPlaceOrigin.getX() + Math.max(0, citadelSize.getX() - 1);
+            int minZ = citadelPlaceOrigin.getZ();
+            int maxZ = citadelPlaceOrigin.getZ() + Math.max(0, citadelSize.getZ() - 1);
+            int baseY = citadelPlaceOrigin.getY();
+            int topY = baseY + citadelSize.getY() + 2;
+
+            BlockState airBlock = Blocks.AIR.defaultBlockState();
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+            // 1. Remove os blocos da cidadela acima do solo
+            for (int x = minX; x <= maxX; x++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    for (int y = topY; y >= baseY; y--) {
+                        pos.set(x, y, z);
+                        if (!level.getBlockState(pos).isAir()) {
+                            level.removeBlockEntity(pos);
+                            level.setBlock(pos, airBlock, FAST_BLOCK_FLAGS);
+                        }
+                    }
+                }
+            }
         }
 
+        // 2. Restaura apenas os blocos originais que haviam sido alterados
         if (!savedOriginalBlocks.isEmpty()) {
             for (Map.Entry<BlockPos, BlockState> entry : savedOriginalBlocks.entrySet()) {
                 BlockPos pos = entry.getKey();
@@ -266,7 +287,7 @@ public final class InvasionManager {
     private static void clearDroppedItemsInCitadel(ServerLevel level) {
         if (citadelPlaceOrigin == null || citadelSize == null) return;
         AABB box = new AABB(
-                citadelPlaceOrigin.getX() - 2, citadelPlaceOrigin.getY() - 26, citadelPlaceOrigin.getZ() - 2,
+                citadelPlaceOrigin.getX() - 2, citadelPlaceOrigin.getY() - 2, citadelPlaceOrigin.getZ() - 2,
                 citadelPlaceOrigin.getX() + citadelSize.getX() + 3, citadelPlaceOrigin.getY() + citadelSize.getY() + 10, citadelPlaceOrigin.getZ() + citadelSize.getZ() + 3
         );
         for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, box)) {
@@ -321,7 +342,6 @@ public final class InvasionManager {
                 mob.setPos(x + 0.5, y, z + 0.5);
                 mob.setPersistenceRequired();
 
-                // Garante alcance de deteccao de 64 blocos e imunidade ao sol durante a marcha
                 var followAttr = mob.getAttribute(Attributes.FOLLOW_RANGE);
                 if (followAttr != null) {
                     followAttr.setBaseValue(64.0);
@@ -413,7 +433,6 @@ public final class InvasionManager {
 
         double distToKingdom = Math.hypot(targetX - mob.getX(), targetZ - mob.getZ());
 
-        // Dentro do territorio do reino (raio de 65 blocos), busca o Rei, Guardas e Jogadores ativamente
         if (distToKingdom <= 65.0) {
             LivingEntity currentTarget = mob.getTarget();
             if (currentTarget != null && currentTarget.isAlive() && mob.distanceToSqr(currentTarget) <= 48.0 * 48.0) {
@@ -448,7 +467,6 @@ public final class InvasionManager {
             }
         }
 
-        // Verifica se o monstro ficou travado em obstaculo durante a marcha longa
         double lastX = data.getDouble(TAG_INV_LAST_X).orElse(mob.getX());
         double lastZ = data.getDouble(TAG_INV_LAST_Z).orElse(mob.getZ());
         int stuckCount = data.getInt(TAG_INV_STUCK_COUNT).orElse(0);
@@ -461,7 +479,6 @@ public final class InvasionManager {
         data.putDouble(TAG_INV_LAST_X, mob.getX());
         data.putDouble(TAG_INV_LAST_Z, mob.getZ());
 
-        // Se ficar preso por 4 segundos em barranco/agua, avanca 12 blocos na linha da estrada
         if (stuckCount >= 4 && distToKingdom > 16.0) {
             double dx = targetX - mob.getX();
             double dz = targetZ - mob.getZ();

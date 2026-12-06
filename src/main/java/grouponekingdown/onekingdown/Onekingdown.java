@@ -5,7 +5,11 @@ import grouponekingdown.onekingdown.client.gui.GeneralCommandOverlay;
 import grouponekingdown.onekingdown.client.gui.KingDialogueOverlay;
 import grouponekingdown.onekingdown.client.gui.KingdomMinimapOverlay;
 import grouponekingdown.onekingdown.client.map.WorldMapCache;
+import grouponekingdown.onekingdown.client.model.FeraDoPantanoModel;
+import grouponekingdown.onekingdown.client.model.OrcNv1Model;
+import grouponekingdown.onekingdown.client.model.VermeModel;
 import grouponekingdown.onekingdown.client.renderer.KingdomGuardRenderer;
+import grouponekingdown.onekingdown.client.renderer.SimpleMobRenderer;
 import grouponekingdown.onekingdown.invasion.InvasionCommand;
 import grouponekingdown.onekingdown.invasion.InvasionManager;
 import grouponekingdown.onekingdown.kingdom.KingdomEvents;
@@ -17,6 +21,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
@@ -91,6 +96,7 @@ public class Onekingdown {
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onBlockPlace);
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onLivingDeath);
+        NeoForge.EVENT_BUS.addListener(KingdomEvents::onLivingIncomingDamage);
 
         // Registro do sistema de invasoes e construcao progressiva
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) ->
@@ -98,7 +104,6 @@ public class Onekingdown {
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> {
             InvasionManager.tick(event.getServer().overworld());
             ProgressiveStructureBuilder.tick(event.getServer().overworld());
-            NeoForge.EVENT_BUS.addListener(KingdomEvents::onLivingDeath);
         });
 
         NeoForge.EVENT_BUS.addListener((ServerStartingEvent event) -> InvasionManager.reset());
@@ -134,8 +139,27 @@ public class Onekingdown {
         }
 
         @SubscribeEvent
+        public static void onRegisterLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions event) {
+            event.registerLayerDefinition(OrcNv1Model.LAYER_LOCATION, OrcNv1Model::createBodyLayer);
+            event.registerLayerDefinition(FeraDoPantanoModel.LAYER_LOCATION, FeraDoPantanoModel::createBodyLayer);
+            event.registerLayerDefinition(VermeModel.LAYER_LOCATION, VermeModel::createBodyLayer);
+        }
+
+        @SubscribeEvent
         public static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
             event.registerEntityRenderer(ModEntities.KINGDOM_GUARD.get(), KingdomGuardRenderer::new);
+
+            event.registerEntityRenderer(ModEntities.ORC_NV1.get(), ctx ->
+                    new SimpleMobRenderer<>(ctx, new OrcNv1Model(ctx.bakeLayer(OrcNv1Model.LAYER_LOCATION)),
+                            0.6F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/orc_nv1.png")));
+
+            event.registerEntityRenderer(ModEntities.FERA_DO_PANTANO.get(), ctx ->
+                    new SimpleMobRenderer<>(ctx, new FeraDoPantanoModel(ctx.bakeLayer(FeraDoPantanoModel.LAYER_LOCATION)),
+                            0.5F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/fera_do_pantano.png")));
+
+            event.registerEntityRenderer(ModEntities.VERME.get(), ctx ->
+                    new SimpleMobRenderer<>(ctx, new VermeModel(ctx.bakeLayer(VermeModel.LAYER_LOCATION)),
+                            0.4F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/verme.png")));
         }
 
         @SubscribeEvent
