@@ -65,4 +65,20 @@ public class OrcInvasionMob extends Monster {
                 .add(Attributes.ATTACK_DAMAGE, 3.5D)
                 .add(Attributes.FOLLOW_RANGE, 48.0D);
     }
+
+    public static AttributeSupplier.Builder createDrowAttributes() {
+        return Monster.createMonsterAttributes()
+                .add(Attributes.MAX_HEALTH, 26.0D)
+                .add(Attributes.MOVEMENT_SPEED, 0.28D)
+                .add(Attributes.ATTACK_DAMAGE, 5.5D)
+                .add(Attributes.FOLLOW_RANGE, 48.0D);
+    }
+
+    public static AttributeSupplier.Builder createEscorpiaoAttributes() {
+        return Monster.createMonsterAttributes()
+                .add(Attributes.MAX_HEALTH, 40.0D)
+                .add(Attributes.MOVEMENT_SPEED, 0.24D)
+                .add(Attributes.ATTACK_DAMAGE, 7.0D)
+                .add(Attributes.FOLLOW_RANGE, 48.0D);
+    }
 }

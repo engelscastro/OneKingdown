@@ -17,6 +17,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -334,6 +335,7 @@ public class KingdomNpcManager {
         CompoundTag tag = guard.getPersistentData();
         tag.putString(TAG_ROLE, ROLE_GUARD_UNIT);
         tag.putString(TAG_OWNER, kingdom.ownerUuid);
+        tag.putInt(TAG_LEVEL, 1);
         tag.putString(TAG_BASE_NAME, "§9Guarda Real");
         setGuardStatus(guard, STATUS_IDLE);
 
@@ -701,8 +703,9 @@ public class KingdomNpcManager {
     }
 
     private static void equipUnitByLevel(Mob mob, String unitType, int level) {
+        int lv = Math.max(1, Math.min(5, level));
         Item mainHand = switch (unitType) {
-            case "WARRIOR" -> switch (level) {
+            case "WARRIOR" -> switch (lv) {
                 case 1 -> Items.WOODEN_SWORD;
                 case 2 -> Items.STONE_SWORD;
                 case 3 -> Items.IRON_SWORD;
@@ -710,21 +713,21 @@ public class KingdomNpcManager {
                 default -> Items.NETHERITE_SWORD;
             };
             case "ARCHER" -> Items.BOW;
-            case "MINER" -> switch (level) {
+            case "MINER" -> switch (lv) {
                 case 1 -> Items.WOODEN_PICKAXE;
                 case 2 -> Items.STONE_PICKAXE;
                 case 3 -> Items.IRON_PICKAXE;
                 case 4 -> Items.DIAMOND_PICKAXE;
                 default -> Items.NETHERITE_PICKAXE;
             };
-            case "FARMER" -> switch (level) {
+            case "FARMER" -> switch (lv) {
                 case 1 -> Items.WOODEN_HOE;
                 case 2 -> Items.STONE_HOE;
                 case 3 -> Items.IRON_HOE;
                 case 4 -> Items.DIAMOND_HOE;
                 default -> Items.NETHERITE_HOE;
             };
-            case "LUMBERJACK" -> switch (level) {
+            case "LUMBERJACK" -> switch (lv) {
                 case 1 -> Items.WOODEN_AXE;
                 case 2 -> Items.STONE_AXE;
                 case 3 -> Items.IRON_AXE;
@@ -736,12 +739,48 @@ public class KingdomNpcManager {
         mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(mainHand));
 
         if ("WARRIOR".equals(unitType) || "ARCHER".equals(unitType)) {
-            switch (level) {
+            switch (lv) {
                 case 1 -> equipArmor(mob, Items.LEATHER_HELMET, Items.LEATHER_CHESTPLATE, Items.LEATHER_LEGGINGS, Items.LEATHER_BOOTS);
                 case 2 -> equipArmor(mob, Items.CHAINMAIL_HELMET, Items.CHAINMAIL_CHESTPLATE, Items.CHAINMAIL_LEGGINGS, Items.CHAINMAIL_BOOTS);
                 case 3 -> equipArmor(mob, Items.IRON_HELMET, Items.IRON_CHESTPLATE, Items.IRON_LEGGINGS, Items.IRON_BOOTS);
                 case 4 -> equipArmor(mob, Items.DIAMOND_HELMET, Items.DIAMOND_CHESTPLATE, Items.DIAMOND_LEGGINGS, Items.DIAMOND_BOOTS);
                 default -> equipArmor(mob, Items.NETHERITE_HELMET, Items.NETHERITE_CHESTPLATE, Items.NETHERITE_LEGGINGS, Items.NETHERITE_BOOTS);
+            }
+
+            double maxHealth = switch (lv) {
+                case 1 -> 20.0;
+                case 2 -> 28.0;
+                case 3 -> 38.0;
+                case 4 -> 50.0;
+                default -> 65.0;
+            };
+            double attackDamage = switch (lv) {
+                case 1 -> 4.0;
+                case 2 -> 5.5;
+                case 3 -> 7.0;
+                case 4 -> 9.0;
+                default -> 12.0;
+            };
+            double moveSpeed = switch (lv) {
+                case 1 -> 0.28;
+                case 2 -> 0.29;
+                case 3 -> 0.30;
+                case 4 -> 0.31;
+                default -> 0.33;
+            };
+
+            var hpAttr = mob.getAttribute(Attributes.MAX_HEALTH);
+            if (hpAttr != null) {
+                hpAttr.setBaseValue(maxHealth);
+                mob.setHealth((float) maxHealth);
+            }
+            var dmgAttr = mob.getAttribute(Attributes.ATTACK_DAMAGE);
+            if (dmgAttr != null) {
+                dmgAttr.setBaseValue(attackDamage);
+            }
+            var spdAttr = mob.getAttribute(Attributes.MOVEMENT_SPEED);
+            if (spdAttr != null) {
+                spdAttr.setBaseValue(moveSpeed);
             }
         }
     }
@@ -834,31 +873,110 @@ public class KingdomNpcManager {
     }
 
     public static void produceKingdomResources(ServerLevel overworld, KingdomData.Kingdom kingdom) {
+        var rng = overworld.getRandom();
+
+        // 1. Mineiros
         if (kingdom.minersCount > 0) {
-            depositNear(overworld, kingdom.getMinePos(), new ItemStack(Items.COBBLESTONE, kingdom.minersCount * 2));
-            depositNear(overworld, kingdom.getMinePos(), new ItemStack(Items.COAL, kingdom.minersCount));
-            if (overworld.getRandom().nextFloat() < 0.65f) {
-                depositNear(overworld, kingdom.getMinePos(), new ItemStack(Items.IRON_INGOT, kingdom.minersCount));
-            }
-            if (kingdom.currentTier >= 2 && overworld.getRandom().nextFloat() < 0.35f) {
-                depositNear(overworld, kingdom.getMinePos(), new ItemStack(Items.GOLD_INGOT, 1));
+            BlockPos minePos = kingdom.getMinePos();
+            List<Integer> minerLevels = collectWorkerLevels(overworld, kingdom, ROLE_MINER_UNIT, kingdom.minersCount);
+            for (int lv : minerLevels) {
+                depositNear(overworld, minePos, new ItemStack(Items.COBBLESTONE, lv + 1));
+                depositNear(overworld, minePos, new ItemStack(Items.COAL, lv >= 5 ? 4 : (lv >= 4 ? 3 : (lv >= 2 ? 2 : 1))));
+
+                if (lv == 2 && rng.nextFloat() < 0.50f) {
+                    depositNear(overworld, minePos, new ItemStack(Items.IRON_INGOT, 1));
+                } else if (lv >= 3) {
+                    depositNear(overworld, minePos, new ItemStack(Items.IRON_INGOT, lv - 2)); // Nv3=1, Nv4=2, Nv5=3
+                }
+
+                if (lv == 3 && rng.nextFloat() < 0.35f) {
+                    depositNear(overworld, minePos, new ItemStack(Items.GOLD_INGOT, 1));
+                } else if (lv >= 4) {
+                    depositNear(overworld, minePos, new ItemStack(Items.GOLD_INGOT, lv - 3)); // Nv4=1, Nv5=2
+                }
+
+                if (lv == 4 && rng.nextFloat() < 0.25f) {
+                    depositNear(overworld, minePos, new ItemStack(Items.DIAMOND, 1));
+                } else if (lv >= 5) {
+                    if (rng.nextFloat() < 0.50f) {
+                        depositNear(overworld, minePos, new ItemStack(Items.DIAMOND, 1));
+                    }
+                    if (rng.nextFloat() < 0.30f) {
+                        depositNear(overworld, minePos, new ItemStack(Items.EMERALD, 1));
+                    }
+                }
             }
         }
 
+        // 2. Fazendeiros
         if (kingdom.farmersCount > 0) {
-            depositNear(overworld, kingdom.getFarmPos(), new ItemStack(Items.WHEAT, kingdom.farmersCount * 2));
-            depositNear(overworld, kingdom.getFarmPos(), new ItemStack(Items.BREAD, kingdom.farmersCount));
-            if (overworld.getRandom().nextFloat() < 0.60f) {
-                depositNear(overworld, kingdom.getFarmPos(), new ItemStack(Items.COOKED_BEEF, kingdom.farmersCount));
+            BlockPos farmPos = kingdom.getFarmPos();
+            List<Integer> farmerLevels = collectWorkerLevels(overworld, kingdom, ROLE_FARMER_UNIT, kingdom.farmersCount);
+            for (int lv : farmerLevels) {
+                depositNear(overworld, farmPos, new ItemStack(Items.WHEAT, lv + 1));
+                depositNear(overworld, farmPos, new ItemStack(Items.BREAD, lv >= 5 ? 4 : (lv >= 4 ? 3 : (lv >= 2 ? 2 : 1))));
+
+                if (lv == 2 && rng.nextFloat() < 0.40f) {
+                    depositNear(overworld, farmPos, new ItemStack(Items.COOKED_BEEF, 1));
+                } else if (lv >= 3) {
+                    depositNear(overworld, farmPos, new ItemStack(Items.COOKED_BEEF, lv - 2)); // Nv3=1, Nv4=2, Nv5=3
+                }
+
+                if (lv == 3 && rng.nextFloat() < 0.50f) {
+                    depositNear(overworld, farmPos, new ItemStack(Items.BAKED_POTATO, 1));
+                } else if (lv == 4) {
+                    depositNear(overworld, farmPos, new ItemStack(Items.APPLE, 1));
+                } else if (lv >= 5 && rng.nextFloat() < 0.35f) {
+                    depositNear(overworld, farmPos, new ItemStack(Items.GOLDEN_APPLE, 1));
+                }
             }
         }
 
+        // 3. Madeireiros
         if (kingdom.lumberjacksCount > 0) {
-            depositNear(overworld, kingdom.getCarpenterPos(), new ItemStack(Items.OAK_LOG, kingdom.lumberjacksCount * 2));
-            if (overworld.getRandom().nextFloat() < 0.50f) {
-                depositNear(overworld, kingdom.getCarpenterPos(), new ItemStack(Items.OAK_PLANKS, kingdom.lumberjacksCount * 2));
+            BlockPos carpPos = kingdom.getCarpenterPos();
+            List<Integer> lumberLevels = collectWorkerLevels(overworld, kingdom, ROLE_LUMBERJACK_UNIT, kingdom.lumberjacksCount);
+            for (int lv : lumberLevels) {
+                int logs = switch (lv) {
+                    case 1 -> 2;
+                    case 2 -> 3;
+                    case 3 -> 4;
+                    case 4 -> 6;
+                    default -> 8;
+                };
+                depositNear(overworld, carpPos, new ItemStack(Items.OAK_LOG, logs));
+
+                if (lv >= 2) {
+                    int planks = switch (lv) {
+                        case 2 -> 2;
+                        case 3 -> 4;
+                        case 4 -> 6;
+                        default -> 8;
+                    };
+                    depositNear(overworld, carpPos, new ItemStack(Items.OAK_PLANKS, planks));
+                }
             }
         }
+    }
+
+    private static List<Integer> collectWorkerLevels(ServerLevel level, KingdomData.Kingdom kingdom,
+                                                     String role, int expectedCount) {
+        AABB box = new AABB(
+                kingdom.getMinX() - 16, kingdom.centerY - 30, kingdom.getMinZ() - 16,
+                kingdom.getMaxX() + 16, kingdom.centerY + 80, kingdom.getMaxZ() + 16
+        );
+        List<Integer> levels = new java.util.ArrayList<>();
+        for (Entity e : level.getEntities((Entity) null, box, ent ->
+                ent.isAlive()
+                        && kingdom.ownerUuid.equals(ent.getPersistentData().getString(TAG_OWNER).orElse(""))
+                        && role.equals(ent.getPersistentData().getString(TAG_ROLE).orElse("")))) {
+            int lv = e.getPersistentData().getInt(TAG_LEVEL).orElse(1);
+            levels.add(Math.max(1, Math.min(5, lv)));
+        }
+        while (levels.size() < expectedCount) {
+            levels.add(1);
+        }
+        return levels;
     }
 
     private static void depositNear(ServerLevel level, BlockPos center, ItemStack toInsert) {

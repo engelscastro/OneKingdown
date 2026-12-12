@@ -5,6 +5,8 @@ import grouponekingdown.onekingdown.client.gui.GeneralCommandOverlay;
 import grouponekingdown.onekingdown.client.gui.KingDialogueOverlay;
 import grouponekingdown.onekingdown.client.gui.KingdomMinimapOverlay;
 import grouponekingdown.onekingdown.client.map.WorldMapCache;
+import grouponekingdown.onekingdown.client.model.DrowModel;
+import grouponekingdown.onekingdown.client.model.EscorpiaoDrowModel;
 import grouponekingdown.onekingdown.client.model.FeraDoPantanoModel;
 import grouponekingdown.onekingdown.client.model.OrcNv1Model;
 import grouponekingdown.onekingdown.client.model.VermeModel;
@@ -143,6 +145,8 @@ public class Onekingdown {
             event.registerLayerDefinition(OrcNv1Model.LAYER_LOCATION, OrcNv1Model::createBodyLayer);
             event.registerLayerDefinition(FeraDoPantanoModel.LAYER_LOCATION, FeraDoPantanoModel::createBodyLayer);
             event.registerLayerDefinition(VermeModel.LAYER_LOCATION, VermeModel::createBodyLayer);
+            event.registerLayerDefinition(DrowModel.LAYER_LOCATION, DrowModel::createBodyLayer);
+            event.registerLayerDefinition(EscorpiaoDrowModel.LAYER_LOCATION, EscorpiaoDrowModel::createBodyLayer);
         }
 
         @SubscribeEvent
@@ -160,6 +164,22 @@ public class Onekingdown {
             event.registerEntityRenderer(ModEntities.VERME.get(), ctx ->
                     new SimpleMobRenderer<>(ctx, new VermeModel(ctx.bakeLayer(VermeModel.LAYER_LOCATION)),
                             0.4F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/verme.png")));
+
+            event.registerEntityRenderer(ModEntities.DROW_1.get(), ctx ->
+                    new SimpleMobRenderer<>(ctx, new DrowModel(ctx.bakeLayer(DrowModel.LAYER_LOCATION)),
+                            0.5F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/drow.png")));
+
+            event.registerEntityRenderer(ModEntities.DROW_2.get(), ctx ->
+                    new SimpleMobRenderer<>(ctx, new DrowModel(ctx.bakeLayer(DrowModel.LAYER_LOCATION)),
+                            0.5F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/drow2.png")));
+
+            event.registerEntityRenderer(ModEntities.DROW_3.get(), ctx ->
+                    new SimpleMobRenderer<>(ctx, new DrowModel(ctx.bakeLayer(DrowModel.LAYER_LOCATION)),
+                            0.5F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/drow3.png")));
+
+            event.registerEntityRenderer(ModEntities.ESCORPIAO_DROW.get(), ctx ->
+                    new SimpleMobRenderer<>(ctx, new EscorpiaoDrowModel(ctx.bakeLayer(EscorpiaoDrowModel.LAYER_LOCATION)),
+                            0.9F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/escorpiao_drown.png")));
         }
 
         @SubscribeEvent

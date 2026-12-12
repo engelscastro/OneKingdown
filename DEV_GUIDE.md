@@ -14,15 +14,24 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
 * **Estruturas Principais e Líderes NPC:**
   * **Castelo (Centro):** Abriga o **Rei** (núcleo do reino e ponto de respawn).
   * **Quartel / Barracks (Leste):** Abriga o **Líder da Guarda** (`ROLE_GUARD_LEADER` — recruta Guerreiros e Arqueiros customizados `KINGDOM_GUARD`).
-  * **Mina / Mine (Oeste):** Abriga o **Mestre da Mina** (`ROLE_MINE_MASTER` — recruta Mineiros e produz pedra, carvão, ferro e ouro).
-  * **Fazenda / Farm (Norte):** Abriga o **Mestre da Fazenda** (`ROLE_FARM_MASTER` — recruta Fazendeiros e produz trigo, pão e carne).
+  * **Mina / Mine (Oeste):** Abriga o **Mestre da Mina** (`ROLE_MINE_MASTER` — recruta Mineiros e produz pedra, carvão, ferro, ouro, diamante e esmeralda conforme o nível).
+  * **Fazenda / Farm (Norte):** Abriga o **Mestre da Fazenda** (`ROLE_FARM_MASTER` — recruta Fazendeiros e produz trigo, pão, carne, batata assada, maçã e maçã dourada conforme o nível).
   * **Carpintaria / Carpenter (Sul):** Abriga o **Mestre Carpinteiro** (`ROLE_CARPENTER_MASTER` — abre a `RecruiterScreen` com abas **Madeireiro** e **Construtor**), o **Construtor Real** (`ROLE_BUILDER_UNIT`) e os **Madeireiros** (`ROLE_LUMBERJACK_UNIT`), responsáveis pela produção de madeira (`OAK_LOG` e `OAK_PLANKS`) nos baús da Carpintaria.
 * **Proteção contra Sobreposição de Construções:**
   * Cada obra erguida pelo General registra sua área ocupada (`KingdomData.OccupiedArea`) em `kingdom.builtStructures`.
   * Antes de descontar recursos, `PlaceStructurePayload` calcula o tamanho real do `.nbt` (considerando a rotação) e valida via `kingdom.isAreaOccupied(...)` contra as 5 construções base e contra todas as estruturas já construídas.
-* **Economia e Ciclos de Produção:** Produção periódica de recursos nos baús/containers de cada setor e contagem em tempo real de minérios, madeiras, comida, animais e monstros.
+* **Economia e Escalonamento Real por Nível (Nv. 1 a Nv. 5):**
+  * `produceKingdomResources` lê o `TAG_LEVEL` de cada trabalhador vivo no reino via `collectWorkerLevels(...)`, escalando quantidade e desbloqueando recursos raros por nível:
+    * **Mineiros:** Nv.1 (pedregulho, carvão) → Nv.2 (+50% ferro) → Nv.3 (+ferro garantido, 35% ouro) → Nv.4 (+ouro garantido, 25% diamante) → Nv.5 (+50% diamante, 30% esmeralda).
+    * **Fazendeiros:** Nv.1 (trigo, pão) → Nv.2 (+40% bife) → Nv.3 (+bife garantido, 50% batata assada) → Nv.4 (+maçã) → Nv.5 (+35% maçã dourada).
+    * **Madeireiros:** Nv.1 (2 troncos) → Nv.2 (3 troncos, 2 tábuas) → Nv.3 (4 troncos, 4 tábuas) → Nv.4 (6 troncos, 6 tábuas) → Nv.5 (8 troncos, 8 tábuas).
+  * **Guardas (Guerreiros e Arqueiros):** `equipUnitByLevel` escala armadura, arma e atributos reais de combate:
+    * **Vida (`MAX_HEALTH`):** 20 → 28 → 38 → 50 → 65 HP.
+    * **Dano (`ATTACK_DAMAGE`):** 4.0 → 5.5 → 7.0 → 9.0 → 12.0.
+    * **Velocidade (`MOVEMENT_SPEED`):** 0.28 → 0.29 → 0.30 → 0.31 → 0.33.
 * **Sistema de NPCs, Status de Tropas e Anti-Fogo Amigo:**
   * Recrutamento, ordens táticas e proteção gerenciados via tags persistentes (`TAG_ROLE`, `TAG_OWNER`, `TAG_PROTECTED`, `TAG_LEVEL`, `TAG_STATUS`, `TAG_BASE_NAME`).
+  * **Spawn Único Inicial:** `syncKingdomNpcs` é chamado apenas na fundação do reino (`createKingdomAtSlot`) e em upgrades de Tier (`addXpAndCheckUpgrade`), evitando duplicação de NPCs ao sair do Lobby aéreo ou ao teleportar.
   * **Status dos Guardas:** Cada guarda possui status visível no nome: **`[Ocioso]`** (`IDLE`), **`[Em Guarda]`** (`GUARDING`) e **`[Patrulhando]`** (`PATROLLING`). Ao receber novos comandos táticos do General, o sistema seleciona prioritariamente os guardas **Ociosos**, depois **Em Guarda** e por último **Patrulhando** (com desempate por distância).
   * **Sistema Anti-Fogo Amigo:** `KingdomEvents.onLivingIncomingDamage` escuta `LivingIncomingDamageEvent` e cancela qualquer dano (corpo a corpo ou flechas) entre aliados do mesmo reino (incluindo o General dono do reino, o Rei, Guardas e Trabalhadores), limpando alvos para evitar retaliação entre aliados.
   * **Contagem Global de Guardas:** `KingdomEvents.onLivingDeath` escuta `LivingDeathEvent`, identifica guardas via `ROLE_GUARD_UNIT` em qualquer coordenada do mundo e chama `KingdomManager.onGuardDied(...)`, atualizando o disco e a HUD em tempo real.
@@ -35,6 +44,7 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
 * **Sistema Modular de Invasões PvE:**
   * Arquitetura extensível baseada em registro (`InvasionRegistry` + `InvasionDefinition`), com suporte a invasões **com ou sem estrutura `.nbt`** (`structureId == null`), barra de progresso (`ServerBossEvent`), marchas guiadas contra os reinos da sala e comando `/invasao` (`start`, `stop`, `status`).
   * **Invasão Orc Nv. 1 (`orc_invasion_lv1`):** Dispara automaticamente quando o reino atinge o **Nível 7** (antes do Tier 2), sem estrutura `.nbt`, com 2 ondas, barra verde e 3 entidades customizadas com modelos Blockbench: **Orc Nv. 1** (`orc_nv1`), **Fera do Pântano** (`fera_do_pantano`) e **Verme** (`verme`).
+  * **Invasão Drow (`drow_invasion`):** Dispara automaticamente quando o reino atinge o **Nível 12**, sem estrutura `.nbt`, com 3 ondas, barra roxa e pool composto por 3 variações de **Drow** (`drow_1`, `drow_2`, `drow_3`), **Escorpião Drow** (`escorpiao_drow`) e **Aranhas** vanilla (`minecraft:spider`).
   * **Invasão da Cidadela Infernal (`infernal_citadel`):** Dispara no **Tier 5**, carregando `infernal_blackstone_citadel.nbt` no **nível do mar** (`level.getSeaLevel()`) sem gerar blocos de fundação abaixo do solo, limpando apenas blocos acima da base e restaurando o terreno original ao término.
 
 ---
@@ -112,34 +122,37 @@ OneKingdown/
         │   │   ├── StructurePlacementManager.java  # Preview e posicionamento de estruturas no cliente
         │   │   ├── gui/
         │   │   │   ├── GeneralCommandScreen.java   # GUI [G] (Estruturas com scroll + Tropas)
+        │   │   │   ├── KingDialogueOverlay.java    # Pergaminho não-bloqueante do Rei
         │   │   │   └── RecruiterScreen.java        # GUI de recrutamento (Guarda, Mina, Fazenda, Carpinteiro)
         │   │   ├── model/
         │   │   │   ├── OrcNv1Model.java            # Modelo 26.3 do Orc Nv. 1
         │   │   │   ├── FeraDoPantanoModel.java     # Modelo 26.3 da Fera do Pântano
-        │   │   │   └── VermeModel.java             # Modelo 26.3 do Verme
+        │   │   │   ├── VermeModel.java             # Modelo 26.3 do Verme
+        │   │   │   ├── DrowModel.java              # Modelo 26.3 do Drow (compartilhado entre 3 skins)
+        │   │   │   └── EscorpiaoDrowModel.java     # Modelo 26.3 do Escorpião Drow
         │   │   └── renderer/
         │   │       ├── KingdomGuardRenderer.java   # Renderer do guarda customizado
-        │   │       └── SimpleMobRenderer.java      # Renderer genérico para mobs da invasão
+        │   │       └── SimpleMobRenderer.java      # Renderer genérico para mobs das invasões
         │   ├── network/
         │   │   ├── PlaceStructurePayload.java      # Validação de sobreposição, cobrança e início da obra
         │   │   ├── OpenRecruiterPayload.java       # Abertura da RecruiterScreen com saldo do jogador
         │   │   └── HireUnitPayload.java            # Envio de contratação/evolução de unidades
         │   ├── npc/
-        │   │   ├── ModEntities.java                # Registro de entidades (Guard, Orc, Fera, Verme) e atributos
-        │   │   └── OrcInvasionMob.java             # Classe base com IA e atributos dos mobs da invasão Orc
+        │   │   ├── ModEntities.java                # Registro de entidades (Guard, Orcs, Drows, Escorpião)
+        │   │   └── OrcInvasionMob.java             # Classe base com IA e atributos dos mobs das invasões
         │   ├── structure/
         │   │   └── BuildableStructure.java         # Catálogo (enum) das estruturas construíveis pelo General
         │   ├── kingdom/
         │   │   ├── KingdomData.java                # Modelo de dados, OccupiedArea, Carpintaria e limites
-        │   │   ├── KingdomManager.java             # Regras de negócio, lobby, upgrades, gatilho Nv.7 e HUD
-        │   │   ├── KingdomNpcManager.java          # NPCs, status de guardas, prioridade de comandos e produção
+        │   │   ├── KingdomManager.java             # Regras de negócio, lobby, upgrades, gatilhos Nv.7/12 e HUD
+        │   │   ├── KingdomNpcManager.java          # NPCs, escalonamento Nv.1-5, status de guardas e produção
         │   │   ├── CastleStructureBuilder.java     # Terraplanagem, limpeza dinâmica de upgrades e NBT
         │   │   ├── KingdomEvents.java              # Listeners (LivingDeath, Anti-Friendly-Fire) e /reino
         │   │   ├── KingdomHudPayload.java          # Pacote de rede (Server -> Client) com estado do reino
         │   │   └── KingdomHudOverlay.java          # Renderização da HUD recolhível e KeyMapping [H]
         │   └── invasion/
         │       ├── InvasionDefinition.java         # Record que define o molde de qualquer invasão
-        │       ├── InvasionRegistry.java           # Registro central (ORC_INVASION_LV1 e INFERNAL_CITADEL)
+        │       ├── InvasionRegistry.java           # Registro central (ORC_INVASION_LV1, DROW_INVASION, INFERNAL_CITADEL)
         │       ├── InvasionManager.java            # Ciclo de vida, nível do mar, ondas, marcha e boss bar
         │       └── InvasionCommand.java            # Comando /invasao (start, stop, status)
         └── resources/
@@ -151,7 +164,11 @@ OneKingdown/
             │           └── entity/
             │               ├── orc_nv1.png
             │               ├── fera_do_pantano.png
-            │               └── verme.png
+            │               ├── verme.png
+            │               ├── drow.png
+            │               ├── drow2.png
+            │               ├── drow3.png
+            │               └── escorpiao_drown.png
             └── data/
                 └── onekingdown/
                     └── structure/
@@ -179,8 +196,8 @@ OneKingdown/
   * Handlers de Invasão e Construção: `RegisterCommandsEvent` → `InvasionCommand.register(...)`, `ServerTickEvent.Post` → `InvasionManager.tick(...)` e `ProgressiveStructureBuilder.tick(...)`, além de `InvasionManager.reset()` em `ServerStartingEvent` e `ServerStoppingEvent`.
 * **`ClientModEvents` (`@EventBusSubscriber(modid = MODID, value = Dist.CLIENT)`):**
   * `onRegisterKeys(RegisterKeyMappingsEvent)` → registra teclas da HUD, minimapa e comandos do General.
-  * `onRegisterLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions)` → registra as camadas dos modelos `OrcNv1Model`, `FeraDoPantanoModel` e `VermeModel`.
-  * `onRegisterRenderers(EntityRenderersEvent.RegisterRenderers)` → registra `KingdomGuardRenderer` e os `SimpleMobRenderer` para `ORC_NV1`, `FERA_DO_PANTANO` e `VERME`.
+  * `onRegisterLayerDefinitions(EntityRenderersEvent.RegisterLayerDefinitions)` → registra as camadas dos modelos `OrcNv1Model`, `FeraDoPantanoModel`, `VermeModel`, `DrowModel` e `EscorpiaoDrowModel`.
+  * `onRegisterRenderers(EntityRenderersEvent.RegisterRenderers)` → registra `KingdomGuardRenderer` e os `SimpleMobRenderer` para `ORC_NV1`, `FERA_DO_PANTANO`, `VERME`, `DROW_1`, `DROW_2`, `DROW_3` e `ESCORPIAO_DROW`.
   * `onClientSetup(FMLClientSetupEvent)` → registra overlays de HUD, minimapa, comandos do General, diálogo do Rei e `WorldMapCache`.
 
 ### 5.2. Fluxo de Sincronização da HUD (Server → Client)
@@ -197,6 +214,7 @@ OneKingdown/
 
 ### 5.3. Sistema de NPCs, Tropas e Construções
 * **Carpintaria (Sul):** Posição `getCarpenterPos()` com construção procedural (ou `carpenter_tier_<tier>.nbt`). Abriga o **Mestre Carpinteiro** (`ROLE_CARPENTER_MASTER`), o **Construtor Real** (`ROLE_BUILDER_UNIT`) e os **Madeireiros** (`ROLE_LUMBERJACK_UNIT`, contador `lumberjacksCount`), que depositam madeira nos baús da Carpintaria.
+* **Escalonamento por Nível (`KingdomNpcManager`):** `collectWorkerLevels` lê o `TAG_LEVEL` de cada trabalhador vivo para escalar a produção em `produceKingdomResources`, enquanto `equipUnitByLevel` aplica atributos (`MAX_HEALTH`, `ATTACK_DAMAGE`, `MOVEMENT_SPEED`) e equipamentos de Nv. 1 a Nv. 5 nos guardas.
 * **Status e Prioridade de Tropas (`KingdomNpcManager`):** Guardas nascem com status `IDLE` (`§7[Ocioso]`), mudam para `GUARDING` (`§e[Em Guarda]`) nas ordens `KING`, `GOTO_GENERAL` e `FOLLOW_GENERAL`, e para `PATROLLING` (`§b[Patrulhando]`) na ordem `SURROUND`. `executeTroopCommand` ordena sempre por prioridade de status (`IDLE` → `GUARDING` → `PATROLLING`) e distância.
 * **Anti-Fogo Amigo (`KingdomEvents.onLivingIncomingDamage`):** Compara `TAG_OWNER` do atacante (resolvendo flechas via `event.getSource().getEntity()`) com o UUID do jogador dono ou o `TAG_OWNER` da vítima, cancelando o dano e zerando o alvo em caso de aliados do mesmo reino.
 * **Não Sobreposição (`KingdomData` + `PlaceStructurePayload`):** Áreas ocupadas são salvas em `builtStructures` (`OccupiedArea`) e validadas antes do desconto de recursos.
@@ -204,8 +222,9 @@ OneKingdown/
 
 ### 5.4. Sistema Modular de Invasões (`invasion/`)
 * **`InvasionDefinition` / `InvasionRegistry`:**
-  * `ORC_INVASION_LV1`: ID `orc_invasion_lv1`, `structureId = null`, disparada no **Nível 7** do reino (`KingdomManager.addXpAndCheckUpgrade` → `InvasionManager.onKingdomLevelReached`), 2 ondas, 5 inimigos base, pool com `ORC_NV1`, `FERA_DO_PANTANO` e `VERME`.
-  * `INFERNAL_CITADEL`: ID `infernal_citadel`, disparada no **Tier 5** do castelo (`InvasionManager.onCastleTierReached`), 3 ondas, 6 inimigos base, estrutura `onekingdown:infernal_blackstone_citadel`.
+  * `ORC_INVASION_LV1`: ID `orc_invasion_lv1`, `structureId = null`, disparada no **Nível 7** do reino (`KingdomManager.addXpAndCheckUpgrade` → `InvasionManager.onKingdomLevelReached`), 2 ondas, 5 inimigos base, barra verde, pool com `ORC_NV1`, `FERA_DO_PANTANO` e `VERME`.
+  * `DROW_INVASION`: ID `drow_invasion`, `structureId = null`, disparada no **Nível 12** do reino (`KingdomManager.addXpAndCheckUpgrade` → `InvasionManager.onKingdomLevelReached`), 3 ondas, 6 inimigos base, barra roxa, pool com `DROW_1`, `DROW_2`, `DROW_3`, `ESCORPIAO_DROW` e `minecraft:spider`.
+  * `INFERNAL_CITADEL`: ID `infernal_citadel`, disparada no **Tier 5** do castelo (`InvasionManager.onCastleTierReached`), 3 ondas, 6 inimigos base, barra vermelha, estrutura `onekingdown:infernal_blackstone_citadel`.
 * **`InvasionManager`:** Posiciona estruturas no nível do mar (`level.getSeaLevel()`) sem blocos de fundação abaixo do solo, suporta invasões sem `.nbt` (`structureId == null`), gerencia ondas, chunks forçados, `ServerBossEvent`, marcha guiada contra os reinos da sala e restauração do terreno ao final.
 * **`InvasionCommand`:** `/invasao start <id>`, `/invasao stop`, `/invasao status`.
 
@@ -238,7 +257,7 @@ git push origin main
 1. **Expansão das Invasões PvE:**
    * Adicionar persistência com `SavedData` no `InvasionManager` para manter o estado da invasão ao reiniciar o mundo.
    * Criar entidades customizadas de demônios para substituir os mobs vanilla da `INFERNAL_CITADEL`.
-   * Opcional: adicionar estrutura `.nbt` de acampamento orc para a `ORC_INVASION_LV1`.
+   * Opcional: adicionar estruturas `.nbt` dedicadas (acampamento orc / posto avançado drow) para as invasões de nível 7 e 12.
 2. **Carpintaria e Interface:**
    * Exibir o contador de **Madeireiros** na HUD recolhível (`[H]`).
    * Adicionar schematics `.nbt` dedicados para `carpenter_tier_1..5`, `barracks_tier_1..5` e `mine_tier_1..5`.

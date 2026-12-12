@@ -80,6 +80,8 @@ public final class InvasionManager {
         if (isRunning()) return;
         if (newLevel == 7) {
             startInvasion(level, centerPos, InvasionRegistry.ORC_INVASION_LV1);
+        } else if (newLevel == 12) {
+            startInvasion(level, centerPos, InvasionRegistry.DROW_INVASION);
         }
     }
 

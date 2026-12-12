@@ -35,6 +35,26 @@ public class ModEntities {
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "verme")
     );
 
+    public static final ResourceKey<EntityType<?>> DROW_1_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "drow_1")
+    );
+
+    public static final ResourceKey<EntityType<?>> DROW_2_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "drow_2")
+    );
+
+    public static final ResourceKey<EntityType<?>> DROW_3_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "drow_3")
+    );
+
+    public static final ResourceKey<EntityType<?>> ESCORPIAO_DROW_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "escorpiao_drow")
+    );
+
     public static final DeferredHolder<EntityType<?>, EntityType<KingdomGuardEntity>> KINGDOM_GUARD =
             ENTITY_TYPES.register("kingdom_guard", () -> EntityType.Builder
                     .of(KingdomGuardEntity::new, MobCategory.CREATURE)
@@ -63,10 +83,42 @@ public class ModEntities {
                     .clientTrackingRange(8)
                     .build(VERME_KEY));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<OrcInvasionMob>> DROW_1 =
+            ENTITY_TYPES.register("drow_1", () -> EntityType.Builder
+                    .of(OrcInvasionMob::new, MobCategory.MONSTER)
+                    .sized(0.6F, 1.95F)
+                    .clientTrackingRange(8)
+                    .build(DROW_1_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<OrcInvasionMob>> DROW_2 =
+            ENTITY_TYPES.register("drow_2", () -> EntityType.Builder
+                    .of(OrcInvasionMob::new, MobCategory.MONSTER)
+                    .sized(0.6F, 1.95F)
+                    .clientTrackingRange(8)
+                    .build(DROW_2_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<OrcInvasionMob>> DROW_3 =
+            ENTITY_TYPES.register("drow_3", () -> EntityType.Builder
+                    .of(OrcInvasionMob::new, MobCategory.MONSTER)
+                    .sized(0.6F, 1.95F)
+                    .clientTrackingRange(8)
+                    .build(DROW_3_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<OrcInvasionMob>> ESCORPIAO_DROW =
+            ENTITY_TYPES.register("escorpiao_drow", () -> EntityType.Builder
+                    .of(OrcInvasionMob::new, MobCategory.MONSTER)
+                    .sized(1.6F, 1.4F)
+                    .clientTrackingRange(8)
+                    .build(ESCORPIAO_DROW_KEY));
+
     public static void registerAttributes(EntityAttributeCreationEvent event) {
         event.put(KINGDOM_GUARD.get(), KingdomGuardEntity.createAttributes().build());
         event.put(ORC_NV1.get(), OrcInvasionMob.createOrcAttributes().build());
         event.put(FERA_DO_PANTANO.get(), OrcInvasionMob.createFeraAttributes().build());
         event.put(VERME.get(), OrcInvasionMob.createVermeAttributes().build());
+        event.put(DROW_1.get(), OrcInvasionMob.createDrowAttributes().build());
+        event.put(DROW_2.get(), OrcInvasionMob.createDrowAttributes().build());
+        event.put(DROW_3.get(), OrcInvasionMob.createDrowAttributes().build());
+        event.put(ESCORPIAO_DROW.get(), OrcInvasionMob.createEscorpiaoAttributes().build());
     }
 }

@@ -568,7 +568,6 @@ public class KingdomManager {
                                                     UUID ownerUuid, String ownerName) {
         for (KingdomData.Kingdom k : targetRoom.kingdoms) {
             if (k.ownerUuid.equals(ownerUuid.toString())) {
-                KingdomNpcManager.syncKingdomNpcs(overworld, k);
                 return k;
             }
         }
@@ -730,7 +729,6 @@ public class KingdomManager {
     private KingdomData.Kingdom createKingdomInRoom(ServerLevel overworld, ServerPlayer player, KingdomData.Room targetRoom) {
         Optional<KingdomData.Kingdom> existing = getKingdomByPlayer(player.getUUID());
         if (existing.isPresent()) {
-            KingdomNpcManager.syncKingdomNpcs(overworld, existing.get());
             return existing.get();
         }
 
@@ -741,7 +739,6 @@ public class KingdomManager {
     public KingdomData.Kingdom getOrCreateKingdom(ServerLevel overworld, ServerPlayer player) {
         Optional<KingdomData.Kingdom> existing = getKingdomByPlayer(player.getUUID());
         if (existing.isPresent()) {
-            KingdomNpcManager.syncKingdomNpcs(overworld, existing.get());
             return existing.get();
         }
 
@@ -784,6 +781,11 @@ public class KingdomManager {
         // Dispara a Invasao Orc Nv. 1 ao atingir o Nivel 7 (antes do Tier 2)
         if (previousLevel < 7 && kingdom.level >= 7) {
             InvasionManager.onKingdomLevelReached(overworld, invasionOrigin, 7);
+        }
+
+        // Dispara a Invasao Drow ao atingir o Nivel 12
+        if (previousLevel < 12 && kingdom.level >= 12) {
+            InvasionManager.onKingdomLevelReached(overworld, invasionOrigin, 12);
         }
 
         if (upgraded) {
@@ -1012,7 +1014,6 @@ public class KingdomManager {
 
     public void teleportToKingdom(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom) {
         playersInLobby.remove(player.getUUID());
-        KingdomNpcManager.syncKingdomNpcs(overworld, kingdom);
         player.resetFallDistance();
         player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 100, 0, false, false));
         player.teleportTo(
@@ -1027,6 +1028,7 @@ public class KingdomManager {
         );
         sendHudSnapshot(overworld, player, kingdom);
     }
+
     public void onGuardDied(ServerLevel overworld, UUID ownerUuid) {
         getKingdomByPlayer(ownerUuid).ifPresent(kingdom -> {
             if (kingdom.guardsCount > 0) {

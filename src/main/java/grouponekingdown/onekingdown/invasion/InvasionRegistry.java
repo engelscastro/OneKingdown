@@ -32,6 +32,23 @@ public final class InvasionRegistry {
             )
     ));
 
+    public static final InvasionDefinition DROW_INVASION = register(new InvasionDefinition(
+            "drow_invasion",
+            "Invasão Drow",
+            null, // Sem estrutura .nbt
+            -1,   // Não dispara por Tier (dispara no Nível 12 do reino)
+            3,    // 3 ondas
+            6,    // 6 inimigos na onda 1
+            BossEvent.BossBarColor.PURPLE,
+            List.of(
+                    ModEntities.DROW_1::get,
+                    ModEntities.DROW_2::get,
+                    ModEntities.DROW_3::get,
+                    ModEntities.ESCORPIAO_DROW::get,
+                    vanillaMob("spider")
+            )
+    ));
+
     public static final InvasionDefinition INFERNAL_CITADEL = register(new InvasionDefinition(
             "infernal_citadel",
             "Invasão da Cidadela Infernal",
@@ -41,7 +58,6 @@ public final class InvasionRegistry {
             6, // 6 inimigos na onda 1 (escala nas próximas)
             BossEvent.BossBarColor.RED,
             List.of(
-                    // TODO: Substitua pelos seus EntityTypes de demônios registrados
                     vanillaMob("skeleton"),
                     vanillaMob("blaze")
             )
