@@ -19,7 +19,9 @@ public record KingdomHudPayload(
         int animals,
         int monsters,
         int level,
-        int tier
+        int tier,
+        int totalCitizens,
+        int maxCitizens
 ) implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<KingdomHudPayload> TYPE =
@@ -41,6 +43,8 @@ public record KingdomHudPayload(
         buf.writeInt(payload.monsters);
         buf.writeInt(payload.level);
         buf.writeInt(payload.tier);
+        buf.writeVarInt(payload.totalCitizens());
+        buf.writeVarInt(payload.maxCitizens());
     }
 
     private static KingdomHudPayload read(RegistryFriendlyByteBuf buf) {
@@ -54,7 +58,9 @@ public record KingdomHudPayload(
                 buf.readInt(),
                 buf.readInt(),
                 buf.readInt(),
-                buf.readInt()
+                buf.readInt(),
+                buf.readVarInt(),
+                buf.readVarInt()
         );
     }
 

@@ -13,7 +13,7 @@ public class KingdomHudOverlay {
 
     private static final float SCALE = 0.70f;
     private static final int BOX_WIDTH = 178;
-    private static final int EXPANDED_HEIGHT = 64;
+    private static final int EXPANDED_HEIGHT = 76;
     private static final int COLLAPSED_HEIGHT = 18;
     private static final int MARGIN = 5;
 
@@ -78,10 +78,15 @@ public class KingdomHudOverlay {
 
             int monsterColor = data.monsters() > 0 ? 0xFFFF5555 : 0xFFAAAAAA;
             gui.text(font, "Monstros:    " + data.monsters(), 92, 52, monsterColor);
+
+            // Linha inferior: Limite global de cidadaos
+            int citizensColor = data.totalCitizens() >= data.maxCitizens() ? 0xFFFF5555 : 0xFF55FF55;
+            gui.text(font, "Cidadaos: " + data.totalCitizens() + "/" + data.maxCitizens(), 6, 63, citizensColor);
         }
 
         gui.pose().popMatrix();
     }
+
     public static int getBottomY() {
         int boxHeight = collapsed ? COLLAPSED_HEIGHT : EXPANDED_HEIGHT;
         return MARGIN + Math.round(boxHeight * SCALE);

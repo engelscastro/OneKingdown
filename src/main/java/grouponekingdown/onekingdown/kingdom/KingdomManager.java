@@ -987,7 +987,9 @@ public class KingdomManager {
                 animals,
                 monsters,
                 kingdom.level,
-                kingdom.currentTier
+                kingdom.currentTier,
+                kingdom.getTotalCitizens(),
+                kingdom.getMaxCitizens()
         );
         PacketDistributor.sendToPlayer(player, payload);
     }

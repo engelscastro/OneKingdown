@@ -324,9 +324,10 @@ public class KingdomNpcManager {
         Mob guard = ModEntities.KINGDOM_GUARD.get().create(level, EntitySpawnReason.COMMAND);
         if (guard == null) return;
 
-        int offsetX = ((index % 3) - 1) * 3;
+        int offsetX = ((index % 4) - 2) * 2 + 1;
+        int offsetZ = 4 + (index / 4) * 2;
         int gx = kingdom.centerX + offsetX;
-        int gz = kingdom.centerZ + 4;
+        int gz = kingdom.centerZ + offsetZ;
         int gy = findSafeStandingY(level, gx, kingdom.centerY, gz);
         guard.setPos(gx + 0.5, gy, gz + 0.5);
         guard.setPersistenceRequired();
@@ -539,13 +540,65 @@ public class KingdomNpcManager {
                 || path.endsWith("_planks") || path.endsWith("_stem");
     }
 
+    private static boolean isStoneItem(Item item, String path) {
+        return item == Items.COBBLESTONE || item == Items.STONE
+                || item == Items.COBBLED_DEEPSLATE || item == Items.DEEPSLATE;
+    }
+
     // ==================== RECRUTAMENTO E PRODUCAO ====================
 
     private static void openRecruiterGui(ServerPlayer player, String recruiterRole) {
         int ores = countItem(player, Items.IRON_INGOT);
-        int wood = countItem(player, Items.OAK_LOG);
+        int wood = countInInventory(player, KingdomNpcManager::isWoodItem);
         int food = countItem(player, Items.BREAD);
         PacketDistributor.sendToPlayer(player, new OpenRecruiterPayload(recruiterRole, ores, wood, food));
+    }
+
+    private static boolean payLeveledUnitCost(ServerPlayer player, String sectorTag, int level) {
+        if (player.isCreative()) return true;
+
+        return switch (level) {
+            case 1 -> {
+                if (countInInventory(player, KingdomNpcManager::isWoodItem) < 15) {
+                    player.sendSystemMessage(Component.literal("§c[" + sectorTag + "] Voce precisa de §f15 Madeiras§c no inventario!"));
+                    yield false;
+                }
+                consumeFromInventory(player, 15, KingdomNpcManager::isWoodItem);
+                yield true;
+            }
+            case 2 -> {
+                if (countInInventory(player, KingdomNpcManager::isStoneItem) < 30) {
+                    player.sendSystemMessage(Component.literal("§c[" + sectorTag + "] Voce precisa de §f30 Pedras§c no inventario!"));
+                    yield false;
+                }
+                consumeFromInventory(player, 30, KingdomNpcManager::isStoneItem);
+                yield true;
+            }
+            case 3 -> {
+                if (countItem(player, Items.IRON_INGOT) < 45) {
+                    player.sendSystemMessage(Component.literal("§c[" + sectorTag + "] Voce precisa de §f45 Barras de Ferro§c no inventario!"));
+                    yield false;
+                }
+                consumeItem(player, Items.IRON_INGOT, 45);
+                yield true;
+            }
+            case 4 -> {
+                if (countItem(player, Items.DIAMOND) < 20) {
+                    player.sendSystemMessage(Component.literal("§c[" + sectorTag + "] Voce precisa de §f20 Diamantes§c no inventario!"));
+                    yield false;
+                }
+                consumeItem(player, Items.DIAMOND, 20);
+                yield true;
+            }
+            default -> {
+                if (countItem(player, Items.NETHERITE_INGOT) < 25) {
+                    player.sendSystemMessage(Component.literal("§c[" + sectorTag + "] Voce precisa de §f25 Barras de Netherita§c no inventario!"));
+                    yield false;
+                }
+                consumeItem(player, Items.NETHERITE_INGOT, 25);
+                yield true;
+            }
+        };
     }
 
     public static void hireUnitWithLevel(ServerLevel overworld, ServerPlayer player, String unitType, int level) {
@@ -555,90 +608,62 @@ public class KingdomNpcManager {
         if (kingdomOpt.isEmpty()) return;
         KingdomData.Kingdom kingdom = kingdomOpt.get();
 
-        int cost = clampedLevel * 15;
+        if (!"BUILDER".equals(unitType) && !kingdom.hasCitizenSpace()) {
+            player.sendSystemMessage(Component.literal(
+                    "§c[Reino] Limite de cidadaos atingido (" + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                            + "). Construa Casas (house_nv1) ou evolua o Tier do Castelo!"
+            ));
+            return;
+        }
 
         switch (unitType) {
             case "WARRIOR", "ARCHER" -> {
-                if (kingdom.guardsCount >= kingdom.getMaxGuards()) {
-                    player.sendSystemMessage(Component.literal("§c[Quartel] Limite maximo de guardas atingido (" + kingdom.getMaxGuards() + ")."));
-                    return;
-                }
-                if (!player.isCreative()) {
-                    if (countItem(player, Items.IRON_INGOT) < cost) {
-                        player.sendSystemMessage(Component.literal("§c[Quartel] Voce precisa de §f" + cost + " Barras de Ferro§c no inventario!"));
-                        return;
-                    }
-                    consumeItem(player, Items.IRON_INGOT, cost);
-                }
+                if (!payLeveledUnitCost(player, "Quartel", clampedLevel)) return;
                 kingdom.guardsCount++;
                 spawnLeveledGuard(overworld, kingdom, unitType, clampedLevel, kingdom.guardsCount);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom);
                 String nome = "ARCHER".equals(unitType) ? "Arqueiro" : "Guerreiro";
-                player.sendSystemMessage(Component.literal("§9[Quartel] " + nome + " Nv." + clampedLevel + " contratado!"));
+                player.sendSystemMessage(Component.literal(
+                        "§9[Quartel] " + nome + " Nv." + clampedLevel + " contratado! Cidadaos: "
+                                + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                ));
             }
             case "MINER" -> {
-                if (kingdom.minersCount >= kingdom.getMaxMiners()) {
-                    player.sendSystemMessage(Component.literal("§c[Mina] Limite maximo de mineiros atingido (" + kingdom.getMaxMiners() + ")."));
-                    return;
-                }
-                if (!player.isCreative()) {
-                    if (countItem(player, Items.OAK_LOG) < cost) {
-                        player.sendSystemMessage(Component.literal("§c[Mina] Voce precisa de §f" + cost + " Madeiras de Carvalho§c no inventario!"));
-                        return;
-                    }
-                    consumeItem(player, Items.OAK_LOG, cost);
-                }
+                if (!payLeveledUnitCost(player, "Mina", clampedLevel)) return;
                 kingdom.minersCount++;
                 spawnLeveledWorker(overworld, kingdom, "MINER", clampedLevel);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom);
-                player.sendSystemMessage(Component.literal("§b[Mina] Mineiro Nv." + clampedLevel + " contratado!"));
+                player.sendSystemMessage(Component.literal(
+                        "§b[Mina] Mineiro Nv." + clampedLevel + " contratado! Cidadaos: "
+                                + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                ));
             }
             case "FARMER" -> {
-                if (kingdom.farmersCount >= kingdom.getMaxFarmers()) {
-                    player.sendSystemMessage(Component.literal("§c[Plantacao] Limite maximo de fazendeiros atingido (" + kingdom.getMaxFarmers() + ")."));
-                    return;
-                }
-                if (!player.isCreative()) {
-                    if (countItem(player, Items.OAK_LOG) < cost) {
-                        player.sendSystemMessage(Component.literal("§c[Plantacao] Voce precisa de §f" + cost + " Madeiras de Carvalho§c no inventario!"));
-                        return;
-                    }
-                    consumeItem(player, Items.OAK_LOG, cost);
-                }
+                if (!payLeveledUnitCost(player, "Plantacao", clampedLevel)) return;
                 kingdom.farmersCount++;
                 spawnLeveledWorker(overworld, kingdom, "FARMER", clampedLevel);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom);
-                player.sendSystemMessage(Component.literal("§a[Plantacao] Fazendeiro Nv." + clampedLevel + " contratado!"));
+                player.sendSystemMessage(Component.literal(
+                        "§a[Plantacao] Fazendeiro Nv." + clampedLevel + " contratado! Cidadaos: "
+                                + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                ));
             }
             case "LUMBERJACK" -> {
-                if (kingdom.lumberjacksCount >= kingdom.getMaxLumberjacks()) {
-                    player.sendSystemMessage(Component.literal("§c[Carpintaria] Limite maximo de madeireiros atingido (" + kingdom.getMaxLumberjacks() + ")."));
-                    return;
-                }
-                if (!player.isCreative()) {
-                    if (countItem(player, Items.IRON_INGOT) < cost) {
-                        player.sendSystemMessage(Component.literal("§c[Carpintaria] Voce precisa de §f" + cost + " Barras de Ferro§c no inventario!"));
-                        return;
-                    }
-                    consumeItem(player, Items.IRON_INGOT, cost);
-                }
+                if (!payLeveledUnitCost(player, "Carpintaria", clampedLevel)) return;
                 kingdom.lumberjacksCount++;
                 spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", clampedLevel);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom);
-                player.sendSystemMessage(Component.literal("§6[Carpintaria] Madeireiro Nv." + clampedLevel + " contratado!"));
+                player.sendSystemMessage(Component.literal(
+                        "§6[Carpintaria] Madeireiro Nv." + clampedLevel + " contratado! Cidadaos: "
+                                + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                ));
             }
             case "BUILDER" -> {
-                if (!player.isCreative()) {
-                    if (countItem(player, Items.IRON_INGOT) < cost) {
-                        player.sendSystemMessage(Component.literal("§c[Carpintaria] Voce precisa de §f" + cost + " Barras de Ferro§c no inventario!"));
-                        return;
-                    }
-                    consumeItem(player, Items.IRON_INGOT, cost);
-                }
+                if (!payLeveledUnitCost(player, "Carpintaria", clampedLevel)) return;
                 Mob builder = getOrSpawnBuilder(overworld, kingdom);
                 if (builder != null) {
                     builder.setCustomName(Component.literal("§6§lConstrutor Real Nv." + clampedLevel));
@@ -656,9 +681,10 @@ public class KingdomNpcManager {
         Mob guard = ModEntities.KINGDOM_GUARD.get().create(level, EntitySpawnReason.COMMAND);
         if (guard == null) return;
 
-        int offsetX = ((index % 3) - 1) * 3;
+        int offsetX = ((index % 4) - 2) * 2 + 1;
+        int offsetZ = 4 + (index / 4) * 2;
         int gx = kingdom.centerX + offsetX;
-        int gz = kingdom.centerZ + 4;
+        int gz = kingdom.centerZ + offsetZ;
         int gy = findSafeStandingY(level, gx, kingdom.centerY, gz);
         guard.setPos(gx + 0.5, gy, gz + 0.5);
         String label = ("ARCHER".equals(unitType) ? "§9Arqueiro" : "§9Guerreiro") + " Nv." + unitLevel;
@@ -794,79 +820,54 @@ public class KingdomNpcManager {
 
     public static void hireUnit(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom, String tipo) {
         KingdomManager manager = KingdomManager.get();
+        if (!kingdom.hasCitizenSpace()) {
+            player.sendSystemMessage(Component.literal(
+                    "§c[Reino] Limite de cidadaos atingido (" + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                            + "). Construa Casas (house_nv1) ou evolua o Tier do Castelo!"
+            ));
+            return;
+        }
+
         switch (tipo.toLowerCase()) {
             case "guarda" -> {
-                if (kingdom.guardsCount >= kingdom.getMaxGuards()) {
-                    player.sendSystemMessage(Component.literal("§c[Quartel] Limite maximo de guardas atingido para o Tier atual (" + kingdom.getMaxGuards() + ")."));
-                    return;
-                }
-                if (!player.isCreative()) {
-                    if (countItem(player, Items.IRON_INGOT) < 5 || countItem(player, Items.BREAD) < 3) {
-                        player.sendSystemMessage(Component.literal("§c[Quartel] Voce precisa de §f5 Barras de Ferro§c e §f3 Paes§c no inventario!"));
-                        return;
-                    }
-                    consumeItem(player, Items.IRON_INGOT, 5);
-                    consumeItem(player, Items.BREAD, 3);
-                }
+                if (!payLeveledUnitCost(player, "Quartel", 1)) return;
                 kingdom.guardsCount++;
                 syncKingdomNpcs(overworld, kingdom);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom);
-                player.sendSystemMessage(Component.literal("§9[Quartel] Novo Guarda Real recrutado! Total: " + kingdom.guardsCount + "/" + kingdom.getMaxGuards()));
+                player.sendSystemMessage(Component.literal(
+                        "§9[Quartel] Novo Guarda Real recrutado! Cidadaos: " + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                ));
             }
             case "mineiro" -> {
-                if (kingdom.minersCount >= kingdom.getMaxMiners()) {
-                    player.sendSystemMessage(Component.literal("§c[Mina] Limite maximo de mineiros atingido para o Tier atual (" + kingdom.getMaxMiners() + ")."));
-                    return;
-                }
-                if (!player.isCreative()) {
-                    if (countItem(player, Items.BREAD) < 3) {
-                        player.sendSystemMessage(Component.literal("§c[Mina] Voce precisa de §f3 Paes§c para alimentar e contratar um mineiro!"));
-                        return;
-                    }
-                    consumeItem(player, Items.BREAD, 3);
-                }
+                if (!payLeveledUnitCost(player, "Mina", 1)) return;
                 kingdom.minersCount++;
                 syncKingdomNpcs(overworld, kingdom);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom);
-                player.sendSystemMessage(Component.literal("§b[Mina] Novo Mineiro contratado! Total: " + kingdom.minersCount + "/" + kingdom.getMaxMiners()));
+                player.sendSystemMessage(Component.literal(
+                        "§b[Mina] Novo Mineiro contratado! Cidadaos: " + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                ));
             }
             case "fazendeiro" -> {
-                if (kingdom.farmersCount >= kingdom.getMaxFarmers()) {
-                    player.sendSystemMessage(Component.literal("§c[Plantacao] Limite maximo de fazendeiros atingido para o Tier atual (" + kingdom.getMaxFarmers() + ")."));
-                    return;
-                }
-                if (!player.isCreative()) {
-                    if (countItem(player, Items.IRON_INGOT) < 3) {
-                        player.sendSystemMessage(Component.literal("§c[Plantacao] Voce precisa de §f3 Barras de Ferro§c para ferramentas do fazendeiro!"));
-                        return;
-                    }
-                    consumeItem(player, Items.IRON_INGOT, 3);
-                }
+                if (!payLeveledUnitCost(player, "Plantacao", 1)) return;
                 kingdom.farmersCount++;
                 syncKingdomNpcs(overworld, kingdom);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom);
-                player.sendSystemMessage(Component.literal("§a[Plantacao] Novo Fazendeiro/Cacador contratado! Total: " + kingdom.farmersCount + "/" + kingdom.getMaxFarmers()));
+                player.sendSystemMessage(Component.literal(
+                        "§a[Plantacao] Novo Fazendeiro contratado! Cidadaos: " + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                ));
             }
             case "madeireiro" -> {
-                if (kingdom.lumberjacksCount >= kingdom.getMaxLumberjacks()) {
-                    player.sendSystemMessage(Component.literal("§c[Carpintaria] Limite maximo de madeireiros atingido para o Tier atual (" + kingdom.getMaxLumberjacks() + ")."));
-                    return;
-                }
-                if (!player.isCreative()) {
-                    if (countItem(player, Items.IRON_INGOT) < 3) {
-                        player.sendSystemMessage(Component.literal("§c[Carpintaria] Voce precisa de §f3 Barras de Ferro§c para o machado do madeireiro!"));
-                        return;
-                    }
-                    consumeItem(player, Items.IRON_INGOT, 3);
-                }
+                if (!payLeveledUnitCost(player, "Carpintaria", 1)) return;
                 kingdom.lumberjacksCount++;
                 syncKingdomNpcs(overworld, kingdom);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom);
-                player.sendSystemMessage(Component.literal("§6[Carpintaria] Novo Madeireiro contratado! Total: " + kingdom.lumberjacksCount + "/" + kingdom.getMaxLumberjacks()));
+                player.sendSystemMessage(Component.literal(
+                        "§6[Carpintaria] Novo Madeireiro contratado! Cidadaos: " + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
+                ));
             }
             default -> player.sendSystemMessage(Component.literal("§cUse: /reino contratar <guarda|mineiro|fazendeiro|madeireiro>"));
         }

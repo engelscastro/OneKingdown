@@ -102,10 +102,11 @@ public class KingdomData {
         public int currentTier = 1;
 
         // Tropas e trabalhadores contratados pelo General
-        public int guardsCount = 1;
+        public int guardsCount = 4;
         public int minersCount = 1;
         public int farmersCount = 1;
         public int lumberjacksCount = 1;
+        public int bonusCitizens = 0; // +5 por cada house_nv1.nbt construida
 
         // Areas ocupadas por construcoes erguidas pelo General
         public List<OccupiedArea> builtStructures = new ArrayList<>();
@@ -128,10 +129,11 @@ public class KingdomData {
             this.level = 1;
             this.xp = 0;
             this.currentTier = 1;
-            this.guardsCount = 1;
+            this.guardsCount = 4;
             this.minersCount = 1;
             this.farmersCount = 1;
             this.lumberjacksCount = 1;
+            this.bonusCitizens = 0;
             this.builtStructures = new ArrayList<>();
         }
 
@@ -218,20 +220,35 @@ public class KingdomData {
             return bMinX <= maxX && bMaxX >= minX && bMinZ <= maxZ && bMaxZ >= minZ;
         }
 
+        // Limite global de cidadaos (Guardas + Mineiros + Fazendeiros + Madeireiros)
+        public int getTotalCitizens() {
+            return guardsCount + minersCount + farmersCount + lumberjacksCount;
+        }
+
+        public int getMaxCitizens() {
+            // Base por Tier: T1=15, T2=20, T3=25, T4=30, T5=35 (+5 por cada house_nv1)
+            return 10 + (currentTier * 5) + bonusCitizens;
+        }
+
+        public boolean hasCitizenSpace() {
+            return getTotalCitizens() < getMaxCitizens();
+        }
+
+        // Mantidos por compatibilidade caso alguma tela/comando ainda consulte
         public int getMaxGuards() {
-            return 3 + (currentTier * 2);
+            return getMaxCitizens();
         }
 
         public int getMaxMiners() {
-            return 2 + currentTier;
+            return getMaxCitizens();
         }
 
         public int getMaxFarmers() {
-            return 2 + currentTier;
+            return getMaxCitizens();
         }
 
         public int getMaxLumberjacks() {
-            return 2 + currentTier;
+            return getMaxCitizens();
         }
 
         public boolean contains(BlockPos pos) {

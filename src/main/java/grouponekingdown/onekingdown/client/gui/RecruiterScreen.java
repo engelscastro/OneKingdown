@@ -6,9 +6,15 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+
+import java.util.function.BiPredicate;
 
 public class RecruiterScreen extends Screen {
 
@@ -125,15 +131,7 @@ public class RecruiterScreen extends Screen {
     }
 
     private String getLevelLabel(String unitType, int level) {
-        int cost = level * 15;
-        boolean usesIron = "WARRIOR".equals(unitType)
-                || "ARCHER".equals(unitType)
-                || "LUMBERJACK".equals(unitType)
-                || "BUILDER".equals(unitType);
         boolean isCreative = Minecraft.getInstance().player != null && Minecraft.getInstance().player.isCreative();
-        int available = usesIron ? this.ores : this.wood;
-        String priceColor = (isCreative || available >= cost) ? "§a" : "§c";
-        String currency = usesIron ? "Ferro" : "Mad";
 
         String tier = switch (level) {
             case 1 -> "ARCHER".equals(unitType) ? "Couro" : "Madeira";
@@ -144,7 +142,72 @@ public class RecruiterScreen extends Screen {
             default -> "Madeira";
         };
 
+        int cost;
+        int available;
+        String currency;
+
+        switch (level) {
+            case 1 -> {
+                cost = 15;
+                available = this.wood;
+                currency = "Mad";
+            }
+            case 2 -> {
+                cost = 30;
+                available = countClientMatching(RecruiterScreen::isStoneItem);
+                currency = "Pedra";
+            }
+            case 3 -> {
+                cost = 45;
+                available = this.ores;
+                currency = "Ferro";
+            }
+            case 4 -> {
+                cost = 20;
+                available = countClientItem(Items.DIAMOND);
+                currency = "Diam";
+            }
+            default -> {
+                cost = 25;
+                available = countClientItem(Items.NETHERITE_INGOT);
+                currency = "Neth";
+            }
+        }
+
+        String priceColor = (isCreative || available >= cost) ? "§a" : "§c";
         return "Nv." + level + " " + tier + " - " + priceColor + cost + " " + currency;
+    }
+
+    private static int countClientItem(Item target) {
+        var player = Minecraft.getInstance().player;
+        if (player == null) return 0;
+        int total = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.is(target)) total += stack.getCount();
+        }
+        return total;
+    }
+
+    private static int countClientMatching(BiPredicate<Item, String> matcher) {
+        var player = Minecraft.getInstance().player;
+        if (player == null) return 0;
+        int total = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.isEmpty()) continue;
+            Item item = stack.getItem();
+            String path = BuiltInRegistries.ITEM.getKey(item).getPath();
+            if (matcher.test(item, path)) {
+                total += stack.getCount();
+            }
+        }
+        return total;
+    }
+
+    private static boolean isStoneItem(Item item, String path) {
+        return item == Items.COBBLESTONE || item == Items.STONE
+                || item == Items.COBBLED_DEEPSLATE || item == Items.DEEPSLATE;
     }
 
     @Override
@@ -156,7 +219,8 @@ public class RecruiterScreen extends Screen {
         int centerX = this.leftPos + GUI_SIZE / 2;
         gui.centeredText(this.font, this.title, centerX, this.topPos + 51, 0xFF3B2410);
 
-        String resources = "Ferro:" + ores + "  Mad:" + wood + "  Pao:" + food;
+        int stone = countClientMatching(RecruiterScreen::isStoneItem);
+        String resources = "Mad:" + wood + "  Pedra:" + stone + "  Ferro:" + ores;
         gui.centeredText(this.font, resources, centerX, this.topPos + 62, 0xFF5A391A);
 
         super.extractRenderState(gui, mouseX, mouseY, partialTick);
