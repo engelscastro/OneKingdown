@@ -92,8 +92,10 @@ public class ProgressiveStructureBuilder {
         double ticksPerLayer = (double) totalTicks / totalLayers;
 
         ACTIVE_JOBS.add(ConstructionJob.forNbt(
+                structure.nbtName,
                 template,
                 size,
+                adjustedCenter,
                 placeOrigin,
                 rotation,
                 kingdom,
@@ -243,6 +245,11 @@ public class ProgressiveStructureBuilder {
     }
 
     private static void onJobCompleted(ServerLevel level, ConstructionJob job, Mob builderNpc) {
+        if (!job.isWallJob && ("torre_vigia_nv2".equalsIgnoreCase(job.nbtName)
+                || "torre_vigia_nv2.nbt".equalsIgnoreCase(job.nbtName))) {
+            emitWatchtowerLight(level, job.targetCenter, 25);
+        }
+
         if (builderNpc != null) {
             int homeX = job.kingdomCenterX + 3;
             int homeZ = job.kingdomCenterZ + 2;
@@ -257,6 +264,65 @@ public class ProgressiveStructureBuilder {
             ));
         }
     }
+
+    private static void emitWatchtowerLight(ServerLevel level, BlockPos center, int radius) {
+        int radiusSq = radius * radius;
+        BlockState lightState = Blocks.LIGHT.defaultBlockState(); // Bloco invisivel com nivel de luz 15
+        int baseY = center.getY();
+
+        // 1. Ilumina a propria estrutura da torre de baixo ate o topo (paredes, escadas e mirante)
+        for (int dy = 2; dy <= 18; dy += 4) {
+            for (int dx = -5; dx <= 5; dx += 5) {
+                for (int dz = -5; dz <= 5; dz += 5) {
+                    BlockPos towerPos = new BlockPos(center.getX() + dx, baseY + dy, center.getZ() + dz);
+                    level.getChunk(towerPos.getX() >> 4, towerPos.getZ() >> 4);
+                    if (level.getBlockState(towerPos).isAir()) {
+                        level.setBlock(towerPos, lightState, Block.UPDATE_ALL);
+                    }
+                }
+            }
+        }
+
+        // 2. Camada do chao e telhados no raio de 25 blocos
+        for (int dx = -radius; dx <= radius; dx += 6) {
+            for (int dz = -radius; dz <= radius; dz += 6) {
+                if (dx * dx + dz * dz > radiusSq) continue;
+
+                int x = center.getX() + dx;
+                int z = center.getZ() + dz;
+                level.getChunk(x >> 4, z >> 4);
+                int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+
+                BlockPos primaryPos = new BlockPos(x, surfaceY + 1, z);
+                BlockPos fallbackPos = new BlockPos(x, surfaceY, z);
+
+                if (level.getBlockState(primaryPos).isAir()) {
+                    level.setBlock(primaryPos, lightState, Block.UPDATE_ALL);
+                } else if (level.getBlockState(fallbackPos).isAir()) {
+                    level.setBlock(fallbackPos, lightState, Block.UPDATE_ALL);
+                }
+            }
+        }
+
+        // 3. Domo aereo (+6 e +12 blocos de altura) para iluminar paredes altas, muralhas e arvores
+        int[] extraHeights = {6, 12};
+        for (int dy : extraHeights) {
+            for (int dx = -radius; dx <= radius; dx += 8) {
+                for (int dz = -radius; dz <= radius; dz += 8) {
+                    if (dx * dx + dy * dy + dz * dz > radiusSq) continue;
+
+                    int x = center.getX() + dx;
+                    int z = center.getZ() + dz;
+                    BlockPos airPos = new BlockPos(x, baseY + dy, z);
+                    level.getChunk(x >> 4, z >> 4);
+
+                    if (level.getBlockState(airPos).isAir()) {
+                        level.setBlock(airPos, lightState, Block.UPDATE_ALL);
+                    }
+                }
+            }
+        }
+    }   
 
     private static Mob resolveBuilderNpc(ServerLevel level, ConstructionJob job) {
         if (job.builderNpcUuid != null) {
@@ -503,8 +569,10 @@ public class ProgressiveStructureBuilder {
 
     private static class ConstructionJob {
         final boolean isWallJob;
+        final String nbtName;
         final StructureTemplate template;
         final Vec3i size;
+        final BlockPos targetCenter;
         final BlockPos placeOrigin;
         final Rotation rotation;
         final List<BlockPlacement> wallPlacements;
@@ -524,13 +592,16 @@ public class ProgressiveStructureBuilder {
         int nextLayer = 0;
         int nextBlockIndex = 0;
 
-        private ConstructionJob(boolean isWallJob, StructureTemplate template, Vec3i size, BlockPos placeOrigin,
-                                Rotation rotation, List<BlockPlacement> wallPlacements, KingdomData.Kingdom kingdom,
+        private ConstructionJob(boolean isWallJob, String nbtName, StructureTemplate template, Vec3i size,
+                                BlockPos targetCenter, BlockPos placeOrigin, Rotation rotation,
+                                List<BlockPlacement> wallPlacements, KingdomData.Kingdom kingdom,
                                 String displayName, UUID ownerPlayerUuid, UUID builderNpcUuid,
                                 double ticksPerLayer, double blocksPerTick) {
             this.isWallJob = isWallJob;
+            this.nbtName = nbtName;
             this.template = template;
             this.size = size;
+            this.targetCenter = targetCenter;
             this.placeOrigin = placeOrigin;
             this.rotation = rotation;
             this.wallPlacements = wallPlacements;
@@ -545,18 +616,19 @@ public class ProgressiveStructureBuilder {
             this.blocksPerTick = blocksPerTick;
         }
 
-        static ConstructionJob forNbt(StructureTemplate template, Vec3i size, BlockPos placeOrigin, Rotation rotation,
+        static ConstructionJob forNbt(String nbtName, StructureTemplate template, Vec3i size,
+                                      BlockPos targetCenter, BlockPos placeOrigin, Rotation rotation,
                                       KingdomData.Kingdom kingdom, String displayName, UUID ownerPlayerUuid,
                                       UUID builderNpcUuid, double ticksPerLayer) {
-            return new ConstructionJob(false, template, size, placeOrigin, rotation, List.of(), kingdom,
-                    displayName, ownerPlayerUuid, builderNpcUuid, ticksPerLayer, 0.0);
+            return new ConstructionJob(false, nbtName, template, size, targetCenter, placeOrigin, rotation,
+                    List.of(), kingdom, displayName, ownerPlayerUuid, builderNpcUuid, ticksPerLayer, 0.0);
         }
 
         static ConstructionJob forWall(List<BlockPlacement> placements, KingdomData.Kingdom kingdom,
                                        String displayName, UUID ownerPlayerUuid, UUID builderNpcUuid,
                                        double blocksPerTick) {
-            return new ConstructionJob(true, null, Vec3i.ZERO, BlockPos.ZERO, Rotation.NONE, placements, kingdom,
-                    displayName, ownerPlayerUuid, builderNpcUuid, 0.0, blocksPerTick);
+            return new ConstructionJob(true, "", null, Vec3i.ZERO, BlockPos.ZERO, BlockPos.ZERO, Rotation.NONE,
+                    placements, kingdom, displayName, ownerPlayerUuid, builderNpcUuid, 0.0, blocksPerTick);
         }
     }
 }

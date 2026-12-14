@@ -12,8 +12,8 @@ import net.neoforged.neoforge.client.event.RenderGuiEvent;
 public class KingdomHudOverlay {
 
     private static final float SCALE = 0.70f;
-    private static final int BOX_WIDTH = 178;
-    private static final int EXPANDED_HEIGHT = 76;
+    private static final int BOX_WIDTH = 186;
+    private static final int EXPANDED_HEIGHT = 88;
     private static final int COLLAPSED_HEIGHT = 18;
     private static final int MARGIN = 5;
 
@@ -71,17 +71,19 @@ public class KingdomHudOverlay {
             gui.text(font, "Comida:   " + data.food(), 6, 41, 0xFF7CFC00);
             gui.text(font, "Animais:  " + data.animals(), 6, 52, 0xFFFFE4B5);
 
-            // Coluna direita: Tropas, Trabalhadores e Ameacas
-            gui.text(font, "Guardas:     " + data.guards(), 92, 19, 0xFF6495ED);
-            gui.text(font, "Mineiros:    " + data.miners(), 92, 30, 0xFF87CEFA);
-            gui.text(font, "Fazendeiros: " + data.farmers(), 92, 41, 0xFF98FB98);
-
             int monsterColor = data.monsters() > 0 ? 0xFFFF5555 : 0xFFAAAAAA;
-            gui.text(font, "Monstros:    " + data.monsters(), 92, 52, monsterColor);
+            gui.text(font, "Monstros: " + data.monsters(), 6, 63, monsterColor);
+
+            // Coluna direita: Tropas e Trabalhadores
+            gui.text(font, "Guardas:     " + data.guards(), 94, 19, 0xFF6495ED);
+            gui.text(font, "Mineiros:    " + data.miners(), 94, 30, 0xFF87CEFA);
+            gui.text(font, "Fazendeiros: " + data.farmers(), 94, 41, 0xFF98FB98);
+            gui.text(font, "Madeireiros: " + data.lumberjacks(), 94, 52, 0xFFF4A460);
+            gui.text(font, "Construtor:  " + data.builders(), 94, 63, 0xFFFFD700);
 
             // Linha inferior: Limite global de cidadaos
             int citizensColor = data.totalCitizens() >= data.maxCitizens() ? 0xFFFF5555 : 0xFF55FF55;
-            gui.text(font, "Cidadaos: " + data.totalCitizens() + "/" + data.maxCitizens(), 6, 63, citizensColor);
+            gui.text(font, "Cidadaos: " + data.totalCitizens() + "/" + data.maxCitizens(), 6, 75, citizensColor);
         }
 
         gui.pose().popMatrix();

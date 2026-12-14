@@ -4,15 +4,20 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import grouponekingdown.onekingdown.Config;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent;
+import net.neoforged.neoforge.event.entity.living.MobSpawnEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerInteractEvent;
 import net.neoforged.neoforge.event.level.BlockEvent;
@@ -26,6 +31,9 @@ import java.util.UUID;
 
 public class KingdomEvents {
 
+    private static final int MAX_NATURAL_MONSTERS_PER_KINGDOM = 4;
+    private static final int KINGDOM_SPAWN_BUFFER = 48;
+
     public static void onServerStarting(ServerStartingEvent event) {
         KingdomManager.init(event.getServer());
     }
@@ -38,6 +46,48 @@ public class KingdomEvents {
         KingdomManager manager = KingdomManager.get();
         if (manager != null) {
             manager.onServerTick(event.getServer());
+        }
+    }
+
+    public static void onMobSpawnPositionCheck(MobSpawnEvent.PositionCheck event) {
+        EntitySpawnReason reason = event.getSpawnType();
+        if (reason != EntitySpawnReason.NATURAL
+                && reason != EntitySpawnReason.REINFORCEMENT
+                && reason != EntitySpawnReason.PATROL) {
+            return;
+        }
+        if (!(event.getEntity() instanceof Monster)) return;
+        if (!(event.getLevel() instanceof ServerLevel level)) return;
+        if (level != level.getServer().overworld()) return;
+
+        KingdomManager manager = KingdomManager.get();
+        if (manager == null) return;
+
+        BlockPos spawnPos = BlockPos.containing(event.getX(), event.getY(), event.getZ());
+        Optional<KingdomData.Kingdom> kingdomOpt = manager.findKingdomNear(spawnPos, KINGDOM_SPAWN_BUFFER);
+        if (kingdomOpt.isEmpty()) return;
+
+        // Bloqueia reforcos em cadeia de zumbis/cascosos e patrulhas perto do reino
+        if (reason == EntitySpawnReason.REINFORCEMENT || reason == EntitySpawnReason.PATROL) {
+            event.setResult(MobSpawnEvent.PositionCheck.Result.FAIL);
+            return;
+        }
+
+        // Reduz a frequencia geral do spawn natural
+        if (level.getRandom().nextFloat() < 0.70f) {
+            event.setResult(MobSpawnEvent.PositionCheck.Result.FAIL);
+            return;
+        }
+
+        KingdomData.Kingdom kingdom = kingdomOpt.get();
+        AABB box = new AABB(
+                kingdom.getMinX() - KINGDOM_SPAWN_BUFFER, kingdom.centerY - 20, kingdom.getMinZ() - KINGDOM_SPAWN_BUFFER,
+                kingdom.getMaxX() + KINGDOM_SPAWN_BUFFER, kingdom.centerY + 60, kingdom.getMaxZ() + KINGDOM_SPAWN_BUFFER
+        );
+        int currentMonsters = level.getEntitiesOfClass(Monster.class, box, Monster::isAlive).size();
+
+        if (currentMonsters >= MAX_NATURAL_MONSTERS_PER_KINGDOM) {
+            event.setResult(MobSpawnEvent.PositionCheck.Result.FAIL);
         }
     }
 
@@ -120,13 +170,22 @@ public class KingdomEvents {
     }
 
     public static void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
+        Entity victim = event.getEntity();
+
+        // Impede que NPCs protegidos (Construtor, Mestres, Mineiros, Fazendeiros, Madeireiros) morram para lava ou monstros
+        if (victim.getPersistentData().getBoolean(KingdomNpcManager.TAG_PROTECTED).orElse(false)) {
+            event.setCanceled(true);
+            if (victim instanceof Mob victimMob) {
+                victimMob.setTarget(null);
+            }
+            return;
+        }
+
         Entity attacker = event.getSource().getEntity();
         if (attacker == null) return;
 
         String attackerOwner = attacker.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
         if (attackerOwner.isEmpty()) return;
-
-        Entity victim = event.getEntity();
 
         boolean isOwnerPlayer = victim.getUUID().toString().equals(attackerOwner);
         String victimOwner = victim.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
@@ -149,7 +208,12 @@ public class KingdomEvents {
 
         Entity entity = event.getEntity();
         String role = entity.getPersistentData().getString(KingdomNpcManager.TAG_ROLE).orElse("");
-        if (!KingdomNpcManager.ROLE_GUARD_UNIT.equals(role)) return;
+        if (!KingdomNpcManager.ROLE_GUARD_UNIT.equals(role)
+                && !KingdomNpcManager.ROLE_MINER_UNIT.equals(role)
+                && !KingdomNpcManager.ROLE_FARMER_UNIT.equals(role)
+                && !KingdomNpcManager.ROLE_LUMBERJACK_UNIT.equals(role)) {
+            return;
+        }
 
         String ownerUuidStr = entity.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
         if (ownerUuidStr.isEmpty()) return;
@@ -160,7 +224,7 @@ public class KingdomEvents {
         try {
             UUID ownerUuid = UUID.fromString(ownerUuidStr);
             ServerLevel overworld = level.getServer().overworld();
-            manager.onGuardDied(overworld, ownerUuid);
+            manager.onCitizenDied(overworld, ownerUuid, role);
         } catch (IllegalArgumentException ignored) {
         }
     }
@@ -199,10 +263,11 @@ public class KingdomEvents {
                                             + "§7Sala: §f#" + k.roomId + " (" + roomCount + " jogadores) §7| Codigo: §e" + roomCode + "\n"
                                             + "§7Terreno: §f" + k.getTheme().displayName + " §7| Bandeira: §f" + k.getBannerColor().displayName + "\n"
                                             + "§7Nivel: §f" + k.level + " §7(XP: §f" + k.xp + "/" + Config.xpPerLevel + "§7) | §eTier " + k.currentTier + " §7(prox. nivel " + nextUpgradeLevel + ")\n"
-                                            + "§9Guardas: §f" + k.guardsCount + "/" + k.getMaxGuards()
-                                            + " §7| §bMineiros: §f" + k.minersCount + "/" + k.getMaxMiners()
-                                            + " §7| §aFazendeiros: §f" + k.farmersCount + "/" + k.getMaxFarmers()
-                                            + " §7| §6Madeireiros: §f" + k.lumberjacksCount + "/" + k.getMaxLumberjacks()
+                                            + "§eCidadaos: §f" + k.getTotalCitizens() + "/" + k.getMaxCitizens() + "\n"
+                                            + "§9Guardas: §f" + k.guardsCount
+                                            + " §7| §bMineiros: §f" + k.minersCount
+                                            + " §7| §aFazendeiros: §f" + k.farmersCount
+                                            + " §7| §6Madeireiros: §f" + k.lumberjacksCount
                             ), false);
                             return 1;
                         }))

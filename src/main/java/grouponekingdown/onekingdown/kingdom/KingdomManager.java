@@ -716,9 +716,14 @@ public class KingdomManager {
     }
 
     public Optional<KingdomData.Kingdom> findKingdomAt(BlockPos pos) {
+        return findKingdomNear(pos, 0);
+    }
+
+    public Optional<KingdomData.Kingdom> findKingdomNear(BlockPos pos, int margin) {
         for (KingdomData.Room room : state.rooms) {
             for (KingdomData.Kingdom k : room.kingdoms) {
-                if (k.contains(pos)) {
+                if (pos.getX() >= k.getMinX() - margin && pos.getX() <= k.getMaxX() + margin
+                        && pos.getZ() >= k.getMinZ() - margin && pos.getZ() <= k.getMaxZ() + margin) {
                     return Optional.of(k);
                 }
             }
@@ -931,6 +936,10 @@ public class KingdomManager {
     }
 
     public void sendHudSnapshot(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom) {
+        if (KingdomNpcManager.reconcileLiveNpcCounts(overworld, kingdom)) {
+            saveToDisk();
+        }
+
         int ores = 0;
         int wood = 0;
         int food = 0;
@@ -984,6 +993,8 @@ public class KingdomManager {
                 kingdom.guardsCount,
                 kingdom.minersCount,
                 kingdom.farmersCount,
+                kingdom.lumberjacksCount,
+                kingdom.buildersCount,
                 animals,
                 monsters,
                 kingdom.level,
@@ -1032,9 +1043,44 @@ public class KingdomManager {
     }
 
     public void onGuardDied(ServerLevel overworld, UUID ownerUuid) {
+        onCitizenDied(overworld, ownerUuid, KingdomNpcManager.ROLE_GUARD_UNIT);
+    }
+
+    public void onCitizenDied(ServerLevel overworld, UUID ownerUuid, String role) {
         getKingdomByPlayer(ownerUuid).ifPresent(kingdom -> {
-            if (kingdom.guardsCount > 0) {
-                kingdom.guardsCount--;
+            boolean changed = switch (role) {
+                case KingdomNpcManager.ROLE_GUARD_UNIT -> {
+                    if (kingdom.guardsCount > 0) {
+                        kingdom.guardsCount--;
+                        yield true;
+                    }
+                    yield false;
+                }
+                case KingdomNpcManager.ROLE_MINER_UNIT -> {
+                    if (kingdom.minersCount > 0) {
+                        kingdom.minersCount--;
+                        yield true;
+                    }
+                    yield false;
+                }
+                case KingdomNpcManager.ROLE_FARMER_UNIT -> {
+                    if (kingdom.farmersCount > 0) {
+                        kingdom.farmersCount--;
+                        yield true;
+                    }
+                    yield false;
+                }
+                case KingdomNpcManager.ROLE_LUMBERJACK_UNIT -> {
+                    if (kingdom.lumberjacksCount > 0) {
+                        kingdom.lumberjacksCount--;
+                        yield true;
+                    }
+                    yield false;
+                }
+                default -> false;
+            };
+
+            if (changed) {
                 saveToDisk();
                 ServerPlayer owner = overworld.getServer().getPlayerList().getPlayer(ownerUuid);
                 if (owner != null) {

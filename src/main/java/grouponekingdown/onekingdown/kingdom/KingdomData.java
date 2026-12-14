@@ -106,6 +106,7 @@ public class KingdomData {
         public int minersCount = 1;
         public int farmersCount = 1;
         public int lumberjacksCount = 1;
+        public int buildersCount = 1;
         public int bonusCitizens = 0; // +5 por cada house_nv1.nbt construida
 
         // Areas ocupadas por construcoes erguidas pelo General
@@ -133,6 +134,7 @@ public class KingdomData {
             this.minersCount = 1;
             this.farmersCount = 1;
             this.lumberjacksCount = 1;
+            this.buildersCount = 1;
             this.bonusCitizens = 0;
             this.builtStructures = new ArrayList<>();
         }

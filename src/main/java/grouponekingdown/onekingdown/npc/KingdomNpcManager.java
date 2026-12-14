@@ -113,6 +113,58 @@ public class KingdomNpcManager {
         return startY + 1;
     }
 
+    public static boolean reconcileLiveNpcCounts(ServerLevel level, KingdomData.Kingdom kingdom) {
+        if (!level.hasChunk(kingdom.centerX >> 4, kingdom.centerZ >> 4)) {
+            return false;
+        }
+
+        AABB searchBox = new AABB(
+                kingdom.getMinX() - 48, kingdom.centerY - 30, kingdom.getMinZ() - 48,
+                kingdom.getMaxX() + 48, kingdom.centerY + 80, kingdom.getMaxZ() + 48
+        );
+
+        int liveGuards = 0;
+        int liveMiners = 0;
+        int liveFarmers = 0;
+        int liveLumberjacks = 0;
+        int liveBuilders = 0;
+
+        for (Entity e : level.getEntities((Entity) null, searchBox, ent ->
+                ent.isAlive() && kingdom.ownerUuid.equals(ent.getPersistentData().getString(TAG_OWNER).orElse("")))) {
+            String role = e.getPersistentData().getString(TAG_ROLE).orElse("");
+            switch (role) {
+                case ROLE_GUARD_UNIT -> liveGuards++;
+                case ROLE_MINER_UNIT -> liveMiners++;
+                case ROLE_FARMER_UNIT -> liveFarmers++;
+                case ROLE_LUMBERJACK_UNIT -> liveLumberjacks++;
+                case ROLE_BUILDER_UNIT -> liveBuilders++;
+            }
+        }
+
+        boolean changed = false;
+        if (kingdom.guardsCount != liveGuards) {
+            kingdom.guardsCount = liveGuards;
+            changed = true;
+        }
+        if (kingdom.minersCount != liveMiners) {
+            kingdom.minersCount = liveMiners;
+            changed = true;
+        }
+        if (kingdom.farmersCount != liveFarmers) {
+            kingdom.farmersCount = liveFarmers;
+            changed = true;
+        }
+        if (kingdom.lumberjacksCount != liveLumberjacks) {
+            kingdom.lumberjacksCount = liveLumberjacks;
+            changed = true;
+        }
+        if (kingdom.buildersCount != liveBuilders) {
+            kingdom.buildersCount = liveBuilders;
+            changed = true;
+        }
+        return changed;
+    }
+
     public static void syncKingdomNpcs(ServerLevel level, KingdomData.Kingdom kingdom) {
         AABB searchBox = new AABB(
                 kingdom.getMinX() - 16, kingdom.centerY - 30, kingdom.getMinZ() - 16,
@@ -666,6 +718,7 @@ public class KingdomNpcManager {
                 if (!payLeveledUnitCost(player, "Carpintaria", clampedLevel)) return;
                 Mob builder = getOrSpawnBuilder(overworld, kingdom);
                 if (builder != null) {
+                    kingdom.buildersCount = 1;
                     builder.setCustomName(Component.literal("§6§lConstrutor Real Nv." + clampedLevel));
                     builder.getPersistentData().putInt(TAG_LEVEL, clampedLevel);
                     equipUnitByLevel(builder, "MINER", clampedLevel);
@@ -1147,9 +1200,34 @@ public class KingdomNpcManager {
 
         for (Entity e : overworld.getEntities((Entity) null, searchBox, ent ->
                 ent instanceof Mob && ent.isAlive()
-                        && ownerId.equals(ent.getPersistentData().getString(TAG_OWNER).orElse(""))
-                        && ROLE_GUARD_UNIT.equals(ent.getPersistentData().getString(TAG_ROLE).orElse("")))) {
-            Mob guard = (Mob) e;
+                        && ownerId.equals(ent.getPersistentData().getString(TAG_OWNER).orElse("")))) {
+            Mob mob = (Mob) e;
+            String role = mob.getPersistentData().getString(TAG_ROLE).orElse("");
+
+            // Mantem trabalhadores perto de seus setores
+            if (ROLE_MINER_UNIT.equals(role) || ROLE_FARMER_UNIT.equals(role) || ROLE_LUMBERJACK_UNIT.equals(role)) {
+                BlockPos home = ROLE_MINER_UNIT.equals(role) ? kingdom.getMinePos()
+                        : (ROLE_LUMBERJACK_UNIT.equals(role) ? kingdom.getCarpenterPos() : kingdom.getFarmPos());
+                if (mob.distanceToSqr(home.getX() + 0.5, home.getY(), home.getZ() + 0.5) > 12.0 * 12.0) {
+                    int hy = findSafeStandingY(overworld, home.getX() + 1, home.getY(), home.getZ() + 1);
+                    moveNpcStepToward(overworld, mob, home.getX() + 1.5, hy, home.getZ() + 1.5, 1.05);
+                }
+                continue;
+            }
+
+            // Mantem o Construtor Real perto da Carpintaria quando nao estiver caminhando para uma obra
+            if (ROLE_BUILDER_UNIT.equals(role)) {
+                BlockPos carp = kingdom.getCarpenterPos();
+                if (mob.getNavigation().isDone()
+                        && mob.distanceToSqr(carp.getX() - 0.5, carp.getY(), carp.getZ() + 0.5) > 10.0 * 10.0) {
+                    int cy = findSafeStandingY(overworld, carp.getX() - 1, carp.getY(), carp.getZ());
+                    moveNpcStepToward(overworld, mob, carp.getX() - 0.5, cy, carp.getZ() + 0.5, 1.05);
+                }
+                continue;
+            }
+
+            if (!ROLE_GUARD_UNIT.equals(role)) continue;
+            Mob guard = mob;
             if (guard.getTarget() != null && guard.getTarget().isAlive()) continue;
 
             CompoundTag data = guard.getPersistentData();

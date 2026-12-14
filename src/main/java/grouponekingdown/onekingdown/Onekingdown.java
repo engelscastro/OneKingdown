@@ -99,6 +99,7 @@ public class Onekingdown {
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onLivingDeath);
         NeoForge.EVENT_BUS.addListener(KingdomEvents::onLivingIncomingDamage);
+        NeoForge.EVENT_BUS.addListener(KingdomEvents::onMobSpawnPositionCheck);
 
         // Registro do sistema de invasoes e construcao progressiva
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) ->

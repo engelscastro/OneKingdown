@@ -5,6 +5,7 @@ public enum BuildableStructure {
     CITY_WALL("Muralha da Cidade", "", 120, 7, 120, 0, 35, 1, 30, 50, true),
     HOUSE_NV1("Casa Nv.1", "house_nv1", 11, 9, 11, 0, 6, 1, 15, 5, false),
     FARM_NV2("Fazenda Nv.2", "farm_house_nv2_by_potatoplaysgames", 15, 10, 15, 0, 8, 2, 20, 10, false),
+    TORRE_VIGIA_NV2("Torre de Vigia Nv.2", "torre_vigia_nv2", 9, 16, 9, 0, 12, 2, 35, 25, false),
     CASTLE_NV3("Castelo Nv.3", "castelo_nv3", 25, 22, 25, 0, 25, 3, 45, 40, false),
     STABLE_NV3("Estábulo Nv.3", "estabulo_nv3", 15, 10, 15, 0, 12, 3, 25, 10, false),
     WORKSHOP_NV3("Oficina Nv.3", "workshop_nv3", 17, 12, 17, 0, 14, 3, 30, 15, false),
