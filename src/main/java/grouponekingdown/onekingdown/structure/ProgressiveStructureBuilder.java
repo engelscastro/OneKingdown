@@ -3,6 +3,7 @@ package grouponekingdown.onekingdown.structure;
 import grouponekingdown.onekingdown.Onekingdown;
 import grouponekingdown.onekingdown.kingdom.CastleStructureBuilder;
 import grouponekingdown.onekingdown.kingdom.KingdomData;
+import grouponekingdown.onekingdown.kingdom.KingdomManager;
 import grouponekingdown.onekingdown.kingdom.KingdomNpcManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
@@ -55,7 +56,9 @@ public class ProgressiveStructureBuilder {
         UUID builderNpcUuid = builderNpc != null ? builderNpc.getUUID() : null;
 
         if (structure.perimeterWall) {
-            List<BlockPlacement> placements = generateCityWallPlacements(level, kingdom);
+            List<BlockPlacement> placements = (structure == BuildableStructure.WOOD_WALL)
+                    ? generateWoodWallPlacements(level, kingdom)
+                    : generateCityWallPlacements(level, kingdom);
             if (placements.isEmpty()) return false;
 
             int totalTicks = Math.max(40, structure.buildTimeSeconds * 20);
@@ -250,6 +253,25 @@ public class ProgressiveStructureBuilder {
             emitWatchtowerLight(level, job.targetCenter, 25);
         }
 
+        boolean churchCompleted = !job.isWallJob && ("igreja_nv2".equalsIgnoreCase(job.nbtName)
+                || "igreja_nv2.nbt".equalsIgnoreCase(job.nbtName));
+
+        if (churchCompleted) {
+            KingdomManager manager = KingdomManager.get();
+            if (manager != null) {
+                manager.getKingdomByPlayer(job.ownerPlayerUuid).ifPresent(kingdom -> {
+                    int frontX = job.targetCenter.getX();
+                    int halfMax = Math.max(job.size.getX(), job.size.getZ()) / 2;
+                    int frontZ = job.targetCenter.getZ() + halfMax + 2;
+                    int frontY = KingdomNpcManager.findSafeStandingY(level, frontX, job.targetCenter.getY() - 2, frontZ);
+
+                    kingdom.setChurchPos(new BlockPos(frontX, frontY, frontZ));
+                    manager.saveToDisk();
+                    KingdomNpcManager.syncKingdomNpcs(level, kingdom);
+                });
+            }
+        }
+
         if (builderNpc != null) {
             int homeX = job.kingdomCenterX + 3;
             int homeZ = job.kingdomCenterZ + 2;
@@ -262,6 +284,11 @@ public class ProgressiveStructureBuilder {
             player.sendSystemMessage(Component.literal(
                     "§a[Construtor] Obra de §e" + job.displayName + "§a concluida!"
             ));
+            if (churchCompleted) {
+                player.sendSystemMessage(Component.literal(
+                        "§d[Igreja] O Mestre Clerigo chegou a sua Igreja! Interaja com ele para contratar Clerigos."
+                ));
+            }
         }
     }
 
@@ -270,7 +297,7 @@ public class ProgressiveStructureBuilder {
         BlockState lightState = Blocks.LIGHT.defaultBlockState(); // Bloco invisivel com nivel de luz 15
         int baseY = center.getY();
 
-        // 1. Ilumina a propria estrutura da torre de baixo ate o topo (paredes, escadas e mirante)
+        // 1. Ilumina a propria estrutura da torre de baixo ate o topo
         for (int dy = 2; dy <= 18; dy += 4) {
             for (int dx = -5; dx <= 5; dx += 5) {
                 for (int dz = -5; dz <= 5; dz += 5) {
@@ -322,7 +349,7 @@ public class ProgressiveStructureBuilder {
                 }
             }
         }
-    }   
+    }
 
     private static Mob resolveBuilderNpc(ServerLevel level, ConstructionJob job) {
         if (job.builderNpcUuid != null) {
@@ -357,34 +384,7 @@ public class ProgressiveStructureBuilder {
         job.template.placeInWorld(level, job.placeOrigin, job.placeOrigin, settings, level.getRandom(), Block.UPDATE_ALL);
     }
 
-    /**
-     * Gera a lista ordenada de blocos da Muralha da Cidade ao redor de todo o perimetro do reino,
-     * rigorosamente camada por camada (de baixo para cima), adaptada ao bioma natural.
-     */
-    private static List<BlockPlacement> generateCityWallPlacements(ServerLevel level, KingdomData.Kingdom kingdom) {
-        CastleStructureBuilder.BiomePalette palette = CastleStructureBuilder.resolveBiomePalette(
-                level, kingdom.centerX, kingdom.centerY, kingdom.centerZ, kingdom.sideSize
-        );
-
-        int minX = kingdom.getMinX();
-        int maxX = kingdom.getMaxX();
-        int minZ = kingdom.getMinZ();
-        int maxZ = kingdom.getMaxZ();
-        int baseY = kingdom.centerY + 1;
-        int wallHeight = 4 + Math.min(kingdom.currentTier, 4); // 5 a 8 blocos conforme o Tier
-        int towerTopDy = wallHeight + 1;
-
-        BlockState baseStone = palette.stoneAccentBlock().defaultBlockState();
-        BlockState wallBlock = palette.borderBlock().defaultBlockState();
-        BlockState pillarBlock = palette.logBlock().defaultBlockState();
-        BlockState walkwayBlock = palette.planksBlock().defaultBlockState();
-        BlockState fenceBlock = palette.fenceBlock().defaultBlockState();
-        BlockState lanternBlock = Blocks.LANTERN.defaultBlockState();
-
-        // Detecta posicoes onde a estrada de barro encosta na borda para manter passagem aberta
-        List<BlockPos> roadHits = detectRoadBoundaryHits(level, minX, maxX, minZ, maxZ);
-
-        // Lista de colunas ordenadas no sentido horario ao redor do perimetro (2 blocos de espessura + torres 3x3 nos cantos)
+    private static List<int[]> buildPerimeterOrder(int minX, int maxX, int minZ, int maxZ) {
         List<int[]> perimeterOrder = new ArrayList<>();
         // Norte (esq -> dir)
         for (int x = minX; x <= maxX; x++) {
@@ -418,7 +418,161 @@ public class ProgressiveStructureBuilder {
                 perimeterOrder.add(new int[]{minX + 2, z, minX + 3, clamp(z, minZ + 3, maxZ - 3)});
             }
         }
+        return perimeterOrder;
+    }
 
+    /**
+     * Era 1: Muralha de Madeira (palicada com troncos, tabuas, cercas e torres de vigia de madeira nos cantos).
+     */
+    private static List<BlockPlacement> generateWoodWallPlacements(ServerLevel level, KingdomData.Kingdom kingdom) {
+        CastleStructureBuilder.BiomePalette palette = CastleStructureBuilder.resolveBiomePalette(
+                level, kingdom.centerX, kingdom.centerY, kingdom.centerZ, kingdom.sideSize
+        );
+
+        int minX = kingdom.getMinX();
+        int maxX = kingdom.getMaxX();
+        int minZ = kingdom.getMinZ();
+        int maxZ = kingdom.getMaxZ();
+        int baseY = kingdom.centerY + 1;
+        int wallHeight = 4;
+        int towerTopDy = 5;
+
+        BlockState logBlock = palette.logBlock().defaultBlockState();
+        BlockState planksBlock = palette.planksBlock().defaultBlockState();
+        BlockState fenceBlock = palette.fenceBlock().defaultBlockState();
+        BlockState lanternBlock = Blocks.LANTERN.defaultBlockState();
+
+        List<BlockPos> roadHits = detectRoadBoundaryHits(level, minX, maxX, minZ, maxZ);
+        List<int[]> perimeterOrder = buildPerimeterOrder(minX, maxX, minZ, maxZ);
+        List<BlockPlacement> result = new ArrayList<>();
+
+        for (int dy = 0; dy <= towerTopDy + 1; dy++) {
+            Map<BlockPos, BlockPlacement> layerMap = new LinkedHashMap<>();
+
+            for (int[] col : perimeterOrder) {
+                int x = col[0];
+                int z = col[1];
+                int walkX = col[2];
+                int walkZ = col[3];
+
+                boolean nearWest = x <= minX + 2;
+                boolean nearEast = x >= maxX - 2;
+                boolean nearNorth = z <= minZ + 2;
+                boolean nearSouth = z >= maxZ - 2;
+                boolean isCornerTower = (nearWest || nearEast) && (nearNorth || nearSouth);
+
+                BlockPos pos = new BlockPos(x, baseY + dy, z);
+                if (layerMap.containsKey(pos)) continue;
+
+                if (isCornerTower) {
+                    boolean isTowerOuter = (x == minX || x == maxX || x == minX + 2 || x == maxX - 2
+                            || z == minZ || z == maxZ || z == minZ + 2 || z == maxZ - 2);
+                    boolean isTowerCenter = (x == minX + 1 || x == maxX - 1) && (z == minZ + 1 || z == maxZ - 1);
+                    boolean isTowerCornerPillar = (x == minX || x == maxX || x == minX + 2 || x == maxX - 2)
+                            && (z == minZ || z == maxZ || z == minZ + 2 || z == maxZ - 2);
+
+                    BlockState st = null;
+                    if (dy == 0) {
+                        st = isTowerCornerPillar ? logBlock : planksBlock;
+                    } else if (dy < towerTopDy) {
+                        if (isTowerCornerPillar) {
+                            st = logBlock;
+                        } else if (isTowerOuter) {
+                            st = (dy == towerTopDy - 1) ? fenceBlock : planksBlock;
+                        } else if (isTowerCenter && dy == 3) {
+                            st = planksBlock;
+                        }
+                    } else if (dy == towerTopDy) {
+                        if (isTowerCornerPillar) {
+                            st = logBlock;
+                        } else if (isTowerOuter && ((x + z) % 2 == 0)) {
+                            st = planksBlock;
+                        } else if (isTowerCenter) {
+                            st = planksBlock;
+                        }
+                    } else if (dy == towerTopDy + 1 && isTowerCenter) {
+                        st = lanternBlock;
+                    }
+
+                    if (st != null) {
+                        layerMap.put(pos, new BlockPlacement(pos, st, walkX, walkZ));
+                    }
+                    continue;
+                }
+
+                boolean isOuterEdge = (x == minX || x == maxX || z == minZ || z == maxZ);
+                boolean isInnerEdge = (x == minX + 1 || x == maxX - 1 || z == minZ + 1 || z == maxZ - 1);
+                if (!isOuterEdge && !isInnerEdge) continue;
+                if (dy > wallHeight) continue;
+
+                boolean isGate = isGateColumn(x, z, kingdom, minX, maxX, minZ, maxZ, roadHits);
+                if (isGate && dy < 4) {
+                    continue; // Abertura do portao
+                }
+
+                BlockState st = null;
+                if (isOuterEdge) {
+                    if (dy == 0) {
+                        st = logBlock;
+                    } else if (dy < wallHeight - 1) {
+                        st = ((x + z) % 2 == 0) ? logBlock : planksBlock;
+                    } else if (dy == wallHeight - 1) {
+                        st = logBlock;
+                    } else if (dy == wallHeight) {
+                        st = ((x + z) % 2 == 0) ? logBlock : fenceBlock; // Estacas da palicada
+                    }
+                } else {
+                    // Passarela interna de madeira
+                    if (dy < wallHeight - 2) {
+                        if ((x + z) % 3 == 0) {
+                            st = logBlock; // Pilares de apoio
+                        }
+                    } else if (dy == wallHeight - 2) {
+                        st = planksBlock; // Passarela
+                    } else if (dy == wallHeight - 1 && ((x + z) % 2 == 0)) {
+                        st = fenceBlock; // Guarda-corpo
+                    }
+                }
+
+                if (st != null) {
+                    layerMap.put(pos, new BlockPlacement(pos, st, walkX, walkZ));
+                }
+            }
+
+            result.addAll(layerMap.values());
+        }
+
+        return result;
+    }
+
+    /**
+     * Era 3+: Muralha de Pedra reforcada ao redor de todo o perimetro do reino,
+     * rigorosamente camada por camada (de baixo para cima), adaptada ao bioma natural.
+     */
+    private static List<BlockPlacement> generateCityWallPlacements(ServerLevel level, KingdomData.Kingdom kingdom) {
+        CastleStructureBuilder.BiomePalette palette = CastleStructureBuilder.resolveBiomePalette(
+                level, kingdom.centerX, kingdom.centerY, kingdom.centerZ, kingdom.sideSize
+        );
+
+        int minX = kingdom.getMinX();
+        int maxX = kingdom.getMaxX();
+        int minZ = kingdom.getMinZ();
+        int maxZ = kingdom.getMaxZ();
+        int baseY = kingdom.centerY + 1;
+        int wallHeight = 4 + Math.min(Math.max(kingdom.currentTier, 3), 4); // 7 a 8 blocos (Era 3+)
+        int towerTopDy = wallHeight + 1;
+
+        BlockState baseStone = palette.stoneAccentBlock().defaultBlockState();
+        BlockState wallBlock = palette.borderBlock().defaultBlockState();
+        BlockState pillarBlock = palette.logBlock().defaultBlockState();
+        BlockState walkwayBlock = palette.planksBlock().defaultBlockState();
+        BlockState fenceBlock = palette.fenceBlock().defaultBlockState();
+        BlockState lanternBlock = Blocks.LANTERN.defaultBlockState();
+        BlockState airBlock = Blocks.AIR.defaultBlockState();
+
+        // Detecta posicoes onde a estrada de barro encosta na borda para manter passagem aberta
+        List<BlockPos> roadHits = detectRoadBoundaryHits(level, minX, maxX, minZ, maxZ);
+        List<int[]> perimeterOrder = buildPerimeterOrder(minX, maxX, minZ, maxZ);
         List<BlockPlacement> result = new ArrayList<>();
 
         // Constroi camada por camada (dy = 0 ate o topo das torres)
@@ -457,6 +611,8 @@ public class ProgressiveStructureBuilder {
                             st = wallBlock;
                         } else if (dy == wallHeight - 2 || dy == towerTopDy - 1) {
                             st = walkwayBlock;
+                        } else if (isTowerCenter) {
+                            st = airBlock; // Limpa vestigios internos da torre de madeira anterior
                         }
                     } else if (dy == towerTopDy) {
                         if (isTowerCornerPillar) {

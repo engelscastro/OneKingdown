@@ -59,7 +59,7 @@ public class KingdomHudOverlay {
 
         // Cabecalho + indicador da tecla de atalho [H]
         String keyLabel = "[" + TOGGLE_HUD_KEY.getTranslatedKeyMessage().getString().toUpperCase() + "]";
-        gui.text(font, "Reino Nv." + data.level() + " (Tier " + data.tier() + ")", 6, 5, 0xFFFFD700);
+        gui.text(font, "Reino Nv." + data.level() + " (Era " + data.tier() + ")", 6, 5, 0xFFFFD700);
         gui.text(font, keyLabel, BOX_WIDTH - 24, 5, 0xFFCCCCCC);
 
         if (!collapsed) {

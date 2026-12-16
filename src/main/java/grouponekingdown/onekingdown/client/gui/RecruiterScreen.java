@@ -47,6 +47,7 @@ public class RecruiterScreen extends Screen {
             case "MINE" -> "Mestre da Mina";
             case "FARM" -> "Mestre das Fazendas";
             case "CARPENTER" -> "Mestre Carpinteiro";
+            case "CLERIC" -> "Mestre Clerigo";
             default -> "Contratacao";
         };
     }
@@ -57,6 +58,7 @@ public class RecruiterScreen extends Screen {
             case "MINE" -> "MINER";
             case "FARM" -> "FARMER";
             case "CARPENTER" -> "LUMBERJACK";
+            case "CLERIC" -> "CLERIC";
             default -> "WARRIOR";
         };
     }
@@ -133,14 +135,25 @@ public class RecruiterScreen extends Screen {
     private String getLevelLabel(String unitType, int level) {
         boolean isCreative = Minecraft.getInstance().player != null && Minecraft.getInstance().player.isCreative();
 
-        String tier = switch (level) {
-            case 1 -> "ARCHER".equals(unitType) ? "Couro" : "Madeira";
-            case 2 -> "ARCHER".equals(unitType) ? "Malha" : "Pedra";
-            case 3 -> "Ferro";
-            case 4 -> "Diamante";
-            case 5 -> "Netherita";
-            default -> "Madeira";
-        };
+        String tier;
+        if ("CLERIC".equals(unitType)) {
+            tier = switch (level) {
+                case 1 -> "Novico";
+                case 2 -> "Acolito";
+                case 3 -> "Padre";
+                case 4 -> "Bispo";
+                default -> "Cardeal";
+            };
+        } else {
+            tier = switch (level) {
+                case 1 -> "ARCHER".equals(unitType) ? "Couro" : "Madeira";
+                case 2 -> "ARCHER".equals(unitType) ? "Malha" : "Pedra";
+                case 3 -> "Ferro";
+                case 4 -> "Diamante";
+                case 5 -> "Netherita";
+                default -> "Madeira";
+            };
+        }
 
         int cost;
         int available;

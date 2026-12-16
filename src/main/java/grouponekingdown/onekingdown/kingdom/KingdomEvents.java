@@ -172,7 +172,7 @@ public class KingdomEvents {
     public static void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
         Entity victim = event.getEntity();
 
-        // Impede que NPCs protegidos (Construtor, Mestres, Mineiros, Fazendeiros, Madeireiros) morram para lava ou monstros
+        // Impede que NPCs protegidos (Construtor e Mestres) morram para lava ou monstros
         if (victim.getPersistentData().getBoolean(KingdomNpcManager.TAG_PROTECTED).orElse(false)) {
             event.setCanceled(true);
             if (victim instanceof Mob victimMob) {
@@ -211,7 +211,8 @@ public class KingdomEvents {
         if (!KingdomNpcManager.ROLE_GUARD_UNIT.equals(role)
                 && !KingdomNpcManager.ROLE_MINER_UNIT.equals(role)
                 && !KingdomNpcManager.ROLE_FARMER_UNIT.equals(role)
-                && !KingdomNpcManager.ROLE_LUMBERJACK_UNIT.equals(role)) {
+                && !KingdomNpcManager.ROLE_LUMBERJACK_UNIT.equals(role)
+                && !KingdomNpcManager.ROLE_CLERIC_UNIT.equals(role)) {
             return;
         }
 
@@ -234,7 +235,7 @@ public class KingdomEvents {
                 Commands.literal("reino")
                         .executes(ctx -> {
                             ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§6[OneKingdown] Comandos: §f/reino info§7, §f/reino codigo§7, §f/reino casa§7, §f/reino contratar <guarda|mineiro|fazendeiro|madeireiro>§7, §f/reino listar§7, §f/reino addxp <qtd>"
+                                    "§6[OneKingdown] Comandos: §f/reino info§7, §f/reino codigo§7, §f/reino casa§7, §f/reino contratar <guarda|mineiro|fazendeiro|madeireiro|clerigo>§7, §f/reino listar§7, §f/reino addxp <qtd>"
                             ), false);
                             return 1;
                         })
@@ -262,12 +263,13 @@ public class KingdomEvents {
                                     "§6=== Reino do General " + k.ownerName + " ===\n"
                                             + "§7Sala: §f#" + k.roomId + " (" + roomCount + " jogadores) §7| Codigo: §e" + roomCode + "\n"
                                             + "§7Terreno: §f" + k.getTheme().displayName + " §7| Bandeira: §f" + k.getBannerColor().displayName + "\n"
-                                            + "§7Nivel: §f" + k.level + " §7(XP: §f" + k.xp + "/" + Config.xpPerLevel + "§7) | §eTier " + k.currentTier + " §7(prox. nivel " + nextUpgradeLevel + ")\n"
+                                            + "§7Nivel: §f" + k.level + " §7(XP: §f" + k.xp + "/" + Config.xpPerLevel + "§7) | §eEra " + k.currentTier + " §7(prox. nivel " + nextUpgradeLevel + ")\n"
                                             + "§eCidadaos: §f" + k.getTotalCitizens() + "/" + k.getMaxCitizens() + "\n"
                                             + "§9Guardas: §f" + k.guardsCount
                                             + " §7| §bMineiros: §f" + k.minersCount
                                             + " §7| §aFazendeiros: §f" + k.farmersCount
                                             + " §7| §6Madeireiros: §f" + k.lumberjacksCount
+                                            + " §7| §dClerigos: §f" + k.clericsCount
                             ), false);
                             return 1;
                         }))
@@ -287,6 +289,7 @@ public class KingdomEvents {
                                             builder.suggest("mineiro");
                                             builder.suggest("fazendeiro");
                                             builder.suggest("madeireiro");
+                                            builder.suggest("clerigo");
                                             return builder.buildFuture();
                                         })
                                         .executes(ctx -> {
@@ -313,7 +316,7 @@ public class KingdomEvents {
                                         .append(" §7| ").append(k.getTheme().displayName)
                                         .append(" (").append(k.getBannerColor().displayName).append(")")
                                         .append(" | Nv ").append(k.level)
-                                        .append(" (Tier ").append(k.currentTier).append(")");
+                                        .append(" (Era ").append(k.currentTier).append(")");
                             }
                             ctx.getSource().sendSuccess(() -> Component.literal(sb.toString()), false);
                             return 1;

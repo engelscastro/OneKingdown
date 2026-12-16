@@ -11,6 +11,7 @@ import grouponekingdown.onekingdown.client.model.FeraDoPantanoModel;
 import grouponekingdown.onekingdown.client.model.OrcNv1Model;
 import grouponekingdown.onekingdown.client.model.VermeModel;
 import grouponekingdown.onekingdown.client.renderer.KingdomGuardRenderer;
+import grouponekingdown.onekingdown.client.renderer.KingdomHumanoidRenderer;
 import grouponekingdown.onekingdown.client.renderer.SimpleMobRenderer;
 import grouponekingdown.onekingdown.invasion.InvasionCommand;
 import grouponekingdown.onekingdown.invasion.InvasionManager;
@@ -153,6 +154,9 @@ public class Onekingdown {
         @SubscribeEvent
         public static void onRegisterRenderers(EntityRenderersEvent.RegisterRenderers event) {
             event.registerEntityRenderer(ModEntities.KINGDOM_GUARD.get(), KingdomGuardRenderer::new);
+
+            event.registerEntityRenderer(ModEntities.KINGDOM_KING.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/rei.png")));
 
             event.registerEntityRenderer(ModEntities.ORC_NV1.get(), ctx ->
                     new SimpleMobRenderer<>(ctx, new OrcNv1Model(ctx.bakeLayer(OrcNv1Model.LAYER_LOCATION)),

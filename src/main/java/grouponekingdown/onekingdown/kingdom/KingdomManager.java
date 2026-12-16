@@ -783,7 +783,7 @@ public class KingdomManager {
                 .map(r -> getRoomCenterPos(overworld, r))
                 .orElse(new BlockPos(kingdom.centerX, kingdom.centerY, kingdom.centerZ));
 
-        // Dispara a Invasao Orc Nv. 1 ao atingir o Nivel 7 (antes do Tier 2)
+        // Dispara a Invasao Orc Nv. 1 ao atingir o Nivel 7 (antes da Era 2)
         if (previousLevel < 7 && kingdom.level >= 7) {
             InvasionManager.onKingdomLevelReached(overworld, invasionOrigin, 7);
         }
@@ -797,12 +797,12 @@ public class KingdomManager {
             CastleStructureBuilder.buildOrUpgradeCastle(overworld, kingdom);
             KingdomNpcManager.syncKingdomNpcs(overworld, kingdom);
             player.sendSystemMessage(Component.literal(
-                    "§6§l[OneKingdown] EVOLUCAO! Castelo e construcoes atualizados para o Tier " + kingdom.currentTier + "!"
+                    "§6§l[OneKingdown] EVOLUCAO! Castelo e construcoes atualizados para a Era " + kingdom.currentTier + "!"
             ));
             PacketDistributor.sendToPlayer(player, KingDialoguePayload.of(
                     KingDialoguePose.NORMAL,
                     "Glória ao Reino!",
-                    "Nosso castelo evoluiu para o Tier " + kingdom.currentTier + "!",
+                    "Nosso castelo evoluiu para a Era " + kingdom.currentTier + "!",
                     100
             ));
 
@@ -1073,6 +1073,13 @@ public class KingdomManager {
                 case KingdomNpcManager.ROLE_LUMBERJACK_UNIT -> {
                     if (kingdom.lumberjacksCount > 0) {
                         kingdom.lumberjacksCount--;
+                        yield true;
+                    }
+                    yield false;
+                }
+                case KingdomNpcManager.ROLE_CLERIC_UNIT -> {
+                    if (kingdom.clericsCount > 0) {
+                        kingdom.clericsCount--;
                         yield true;
                     }
                     yield false;

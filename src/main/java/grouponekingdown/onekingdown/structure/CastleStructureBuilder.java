@@ -38,6 +38,7 @@ public class CastleStructureBuilder {
     private static final int CASTLE_CLEAR_RADIUS = 22;
     private static final int BARRACKS_CLEAR_RADIUS = 12;
     private static final int MINE_CLEAR_RADIUS = 12;
+    private static final int MINE_CLEAR_DEPTH = 24;
     private static final int FARM_CLEAR_RADIUS = 15;
     private static final int CARPENTER_CLEAR_RADIUS = 12;
 
@@ -59,12 +60,12 @@ public class CastleStructureBuilder {
         int tier = kingdom.currentTier;
         BiomePalette palette = resolveBiomePalette(level, kingdom.centerX, kingdom.centerY, kingdom.centerZ, kingdom.sideSize);
 
-        // 1. Preservar itens das construcoes originais
-        List<ItemStack> savedFarmItems = collectAndClearArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS);
-        List<ItemStack> savedMineItems = collectAndClearArea(level, kingdom.getMinePos(), MINE_CLEAR_RADIUS);
-        List<ItemStack> savedBarracksItems = collectAndClearArea(level, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS);
-        List<ItemStack> savedCarpenterItems = collectAndClearArea(level, kingdom.getCarpenterPos(), CARPENTER_CLEAR_RADIUS);
-        List<ItemStack> savedCastleItems = collectAndClearArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS);
+        // 1. Preservar itens das construcoes originais (incluindo baus da mina)
+        List<ItemStack> savedFarmItems = collectAndClearArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS, 2);
+        List<ItemStack> savedMineItems = collectAndClearArea(level, kingdom.getMinePos(), MINE_CLEAR_RADIUS, MINE_CLEAR_DEPTH);
+        List<ItemStack> savedBarracksItems = collectAndClearArea(level, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS, 2);
+        List<ItemStack> savedCarpenterItems = collectAndClearArea(level, kingdom.getCarpenterPos(), CARPENTER_CLEAR_RADIUS, 2);
+        List<ItemStack> savedCastleItems = collectAndClearArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS, 2);
 
         // 2. Terraplanagem completa apenas na criacao (Tier 1); nos upgrades limpa completamente a area antiga e a nova
         if (tier <= 1) {
@@ -72,14 +73,16 @@ public class CastleStructureBuilder {
         } else {
             int castleRadius = resolveClearRadius(level, getCastleNbtForTier(tier), getCastleNbtForTier(tier - 1), CASTLE_CLEAR_RADIUS);
             int castleHeight = resolveClearHeight(level, getCastleNbtForTier(tier), getCastleNbtForTier(tier - 1), 45);
+            int mineRadius = resolveClearRadius(level, getMineNbtForTier(tier), getMineNbtForTier(tier - 1), MINE_CLEAR_RADIUS);
+            int mineDepth = resolveClearHeight(level, getMineNbtForTier(tier), getMineNbtForTier(tier - 1), MINE_CLEAR_DEPTH);
             int farmRadius = resolveClearRadius(level, getFarmNbtForTier(tier), getFarmNbtForTier(tier - 1), FARM_CLEAR_RADIUS);
             int farmHeight = resolveClearHeight(level, getFarmNbtForTier(tier), getFarmNbtForTier(tier - 1), 28);
 
-            clearStructureFootprint(level, kingdom, kingdom.getCenterPos(), castleRadius, castleHeight, palette);
-            clearStructureFootprint(level, kingdom, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS, 24, palette);
-            clearStructureFootprint(level, kingdom, kingdom.getMinePos(), MINE_CLEAR_RADIUS, 24, palette);
-            clearStructureFootprint(level, kingdom, kingdom.getFarmPos(), farmRadius, farmHeight, palette);
-            clearStructureFootprint(level, kingdom, kingdom.getCarpenterPos(), CARPENTER_CLEAR_RADIUS, 24, palette);
+            clearStructureFootprint(level, kingdom, kingdom.getCenterPos(), castleRadius, castleHeight, 2, palette);
+            clearStructureFootprint(level, kingdom, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS, 24, 2, palette);
+            clearStructureFootprint(level, kingdom, kingdom.getMinePos(), mineRadius, 14, mineDepth, palette);
+            clearStructureFootprint(level, kingdom, kingdom.getFarmPos(), farmRadius, farmHeight, 2, palette);
+            clearStructureFootprint(level, kingdom, kingdom.getCarpenterPos(), CARPENTER_CLEAR_RADIUS, 24, 2, palette);
         }
 
         // 3. Construir Castelo no centro + Quartel (Leste) + Mina (Oeste) + Plantacao (Norte) + Carpintaria (Sul)
@@ -93,16 +96,32 @@ public class CastleStructureBuilder {
         if (!placedCastle) {
             buildProceduralCastle(level, kingdom, tier, palette);
         } else {
-            clearContainersInArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS);
+            clearContainersInArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS, 2);
         }
 
         if (!tryPlaceNbt(level, "barracks_tier_" + tier, kingdom.getBarracksPos())) {
             buildProceduralBarracks(level, kingdom.getBarracksPos(), tier, palette);
         }
 
-        if (!tryPlaceNbt(level, "mine_tier_" + tier, kingdom.getMinePos())) {
-            buildProceduralMine(level, kingdom.getMinePos(), tier, palette);
+        BlockPos mineChestPos;
+        String mineNbt = getMineNbtForTier(tier);
+        Rotation mineRotation = getMineRotationForTier(tier);
+        int mineAboveSurface = getMineBlocksAboveSurfaceForTier(tier);
+        Vec3i mineSize = (mineNbt != null)
+                ? tryPlaceMineNbt(level, mineNbt, kingdom.getMinePos(), mineRotation, mineAboveSurface)
+                : null;
+        if (mineSize == null) {
+            mineSize = tryPlaceMineNbt(level, "mine_tier_" + tier, kingdom.getMinePos(), mineRotation, mineAboveSurface);
         }
+        if (mineSize == null) {
+            buildProceduralMine(level, kingdom.getMinePos(), tier, palette);
+        } else {
+            clearContainersInArea(level, kingdom.getMinePos(), MINE_CLEAR_RADIUS, MINE_CLEAR_DEPTH);
+        }
+
+        // Remove todos os baus internos/decorativos da mina e deixa apenas o bau de coleta frontal
+        removeChestsInArea(level, kingdom.getMinePos(), MINE_CLEAR_RADIUS + 4, MINE_CLEAR_DEPTH);
+        mineChestPos = placeMineFrontChest(level, kingdom, palette);
 
         BlockPos farmChestPos = null;
         String farmNbt = getFarmNbtForTier(tier);
@@ -114,7 +133,7 @@ public class CastleStructureBuilder {
         if (farmSize == null) {
             buildProceduralFarm(level, kingdom.getFarmPos(), tier, palette);
         } else {
-            clearContainersInArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS);
+            clearContainersInArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS, 2);
             farmChestPos = placeChestNextToNbt(level, kingdom.getFarmPos(), farmSize, palette);
         }
 
@@ -137,18 +156,26 @@ public class CastleStructureBuilder {
                 be.setChanged();
             }
         } else {
-            restoreItemsToArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS, savedFarmItems);
+            restoreItemsToArea(level, kingdom.getFarmPos(), FARM_CLEAR_RADIUS, 1, savedFarmItems);
         }
 
-        restoreItemsToArea(level, kingdom.getMinePos(), MINE_CLEAR_RADIUS, savedMineItems);
-        restoreItemsToArea(level, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS, savedBarracksItems);
-        restoreItemsToArea(level, kingdom.getCarpenterPos(), CARPENTER_CLEAR_RADIUS, savedCarpenterItems);
+        if (mineChestPos != null && !savedMineItems.isEmpty()) {
+            BlockEntity be = level.getBlockEntity(mineChestPos);
+            if (be instanceof Container container) {
+                container.clearContent();
+                insertIntoContainer(container, savedMineItems);
+                be.setChanged();
+            }
+        }
+        restoreItemsToArea(level, kingdom.getMinePos(), MINE_CLEAR_RADIUS, MINE_CLEAR_DEPTH, savedMineItems);
+        restoreItemsToArea(level, kingdom.getBarracksPos(), BARRACKS_CLEAR_RADIUS, 1, savedBarracksItems);
+        restoreItemsToArea(level, kingdom.getCarpenterPos(), CARPENTER_CLEAR_RADIUS, 1, savedCarpenterItems);
 
         savedCastleItems.addAll(savedFarmItems);
         savedCastleItems.addAll(savedMineItems);
         savedCastleItems.addAll(savedBarracksItems);
         savedCastleItems.addAll(savedCarpenterItems);
-        restoreItemsToArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS, savedCastleItems);
+        restoreItemsToArea(level, kingdom.getCenterPos(), CASTLE_CLEAR_RADIUS, 1, savedCastleItems);
 
         restoreFallbackChests(level, kingdom, savedCastleItems);
 
@@ -194,7 +221,8 @@ public class CastleStructureBuilder {
     }
 
     private static void clearStructureFootprint(ServerLevel level, KingdomData.Kingdom kingdom,
-                                                BlockPos center, int radius, int clearHeight, BiomePalette palette) {
+                                                BlockPos center, int radius, int clearHeight, int clearDepth,
+                                                BiomePalette palette) {
         int safeMinX = kingdom.getMinX() + 3;
         int safeMaxX = kingdom.getMaxX() - 3;
         int safeMinZ = kingdom.getMinZ() + 3;
@@ -205,10 +233,12 @@ public class CastleStructureBuilder {
         int minZ = Math.max(safeMinZ, center.getZ() - radius);
         int maxZ = Math.min(safeMaxZ, center.getZ() + radius);
         int baseY = kingdom.centerY;
+        int minY = Math.max(level.getMinY() + 2, baseY - clearDepth);
 
         BlockState airState = Blocks.AIR.defaultBlockState();
         BlockState surfaceState = palette.surfaceBlock().defaultBlockState();
         BlockState subSurfaceState = palette.subSurfaceBlock().defaultBlockState();
+        BlockState stoneState = Blocks.STONE.defaultBlockState();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         for (int x = minX; x <= maxX; x++) {
@@ -229,11 +259,12 @@ public class CastleStructureBuilder {
                 level.removeBlockEntity(pos);
                 level.setBlock(pos, surfaceState, FAST_BLOCK_FLAGS);
 
-                // 3. Remove qualquer fundacao/piso subterraneo da estrutura antiga (2 blocos abaixo)
-                for (int dy = 1; dy <= 2; dy++) {
-                    pos.set(x, baseY - dy, z);
+                // 3. Restaura subsolo (2 camadas de subSurface + pedra para estruturas subterraneas)
+                for (int y = baseY - 1; y >= minY; y--) {
+                    pos.set(x, y, z);
                     level.removeBlockEntity(pos);
-                    level.setBlock(pos, subSurfaceState, FAST_BLOCK_FLAGS);
+                    BlockState fill = (baseY - y <= 2) ? subSurfaceState : stoneState;
+                    level.setBlock(pos, fill, FAST_BLOCK_FLAGS);
                 }
             }
         }
@@ -241,7 +272,7 @@ public class CastleStructureBuilder {
 
     private static void clearDroppedItemsInArea(ServerLevel level, BlockPos center, int radius) {
         AABB box = new AABB(
-                center.getX() - radius, center.getY() - 4, center.getZ() - radius,
+                center.getX() - radius, center.getY() - MINE_CLEAR_DEPTH, center.getZ() - radius,
                 center.getX() + radius + 1, center.getY() + 48, center.getZ() + radius + 1
         );
         for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, box)) {
@@ -560,10 +591,38 @@ public class CastleStructureBuilder {
 
     private static int getCastleYOffsetForTier(int tier) {
         return switch (tier) {
-            case 3 -> 0;  // Rente ao chao (se ainda ficar 1 bloco baixo, troque para 1)
-            case 4 -> 0;  // Ajuste aqui se o nv4 precisar subir (positivo) ou descer (negativo)
-            case 5 -> 0;  // Ajuste aqui se o nv5 precisar subir (positivo) ou descer (negativo)
+            case 3 -> 0;
+            case 4 -> 0;
+            case 5 -> 0;
             default -> 0;
+        };
+    }
+
+    private static String getMineNbtForTier(int tier) {
+        return switch (tier) {
+            case 1 -> "novo_mina_nv1";
+            case 2 -> "novo_mina_nv2";
+            default -> "novo_mina_nv3";
+        };
+    }
+
+    private static Rotation getMineRotationForTier(int tier) {
+        // Entrada voltada para o Leste (+X, em direcao ao Castelo)
+        return switch (tier) {
+            case 2 -> Rotation.CLOCKWISE_90;
+            case 3 -> Rotation.CLOCKWISE_90;
+            default -> Rotation.CLOCKWISE_90;
+        };
+    }
+
+    /**
+     * Quantos blocos do topo do .nbt da mina ficam acima da superficie (apenas a entrada).
+     */
+    private static int getMineBlocksAboveSurfaceForTier(int tier) {
+        return switch (tier) {
+            case 1 -> 4;
+            case 2 -> 5;
+            default -> 6;
         };
     }
 
@@ -578,6 +637,132 @@ public class CastleStructureBuilder {
 
     private static boolean tryPlaceNbt(ServerLevel level, String name, BlockPos center) {
         return tryPlaceNbtWithSize(level, name, center, Rotation.NONE) != null;
+    }
+
+    private static Vec3i tryPlaceMineNbt(ServerLevel level, String name, BlockPos surfaceCenter,
+                                         Rotation rotation, int blocksAboveSurface) {
+        Identifier structureId = Identifier.fromNamespaceAndPath(Onekingdown.MODID, name);
+        Optional<StructureTemplate> templateOpt = level.getStructureTemplateManager().get(structureId);
+        if (templateOpt.isEmpty()) {
+            LOGGER.warn("Mina NBT nao encontrada ou invalida: {}", structureId);
+            return null;
+        }
+
+        StructureTemplate template = templateOpt.get();
+        Vec3i size = template.getSize();
+
+        int placeY = surfaceCenter.getY() + blocksAboveSurface - size.getY() + 1;
+        placeY = Math.max(level.getMinY() + 2, placeY);
+
+        boolean rotated90 = (rotation == Rotation.CLOCKWISE_90 || rotation == Rotation.COUNTERCLOCKWISE_90);
+        int effSizeX = (rotated90 ? size.getZ() : size.getX()) + 2;
+        int effSizeZ = (rotated90 ? size.getX() : size.getZ()) + 2;
+        int sizeY = size.getY();
+
+        int minX = surfaceCenter.getX() - (effSizeX / 2);
+        int minZ = surfaceCenter.getZ() - (effSizeZ / 2);
+
+        BlockState air = Blocks.AIR.defaultBlockState();
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        BlockPos.MutableBlockPos mPos = new BlockPos.MutableBlockPos();
+
+        // 1. Salva o terreno original e limpa o volume temporariamente para identificar os blocos exatos do .nbt
+        BlockState[][][] original = new BlockState[effSizeX][sizeY][effSizeZ];
+        for (int dx = 0; dx < effSizeX; dx++) {
+            for (int dz = 0; dz < effSizeZ; dz++) {
+                level.getChunk((minX + dx) >> 4, (minZ + dz) >> 4);
+                for (int dy = 0; dy < sizeY; dy++) {
+                    mPos.set(minX + dx, placeY + dy, minZ + dz);
+                    original[dx][dy][dz] = level.getBlockState(mPos);
+                    level.removeBlockEntity(mPos);
+                    level.setBlock(mPos, air, FAST_BLOCK_FLAGS);
+                }
+            }
+        }
+
+        // 2. Cola o .nbt da mina
+        BlockPos placeOrigin = new BlockPos(
+                surfaceCenter.getX() - (size.getX() / 2),
+                placeY,
+                surfaceCenter.getZ() - (size.getZ() / 2)
+        );
+        StructurePlaceSettings settings = new StructurePlaceSettings()
+                .setRotation(rotation)
+                .setRotationPivot(new BlockPos(size.getX() / 2, 0, size.getZ() / 2))
+                .setIgnoreEntities(true);
+
+        template.placeInWorld(level, placeOrigin, placeOrigin, settings, level.getRandom(), FAST_BLOCK_FLAGS);
+
+        // 3. Marca exatamente onde existem blocos do .nbt (e troca cascalho por pedra)
+        boolean[][][] isNbt = new boolean[effSizeX][sizeY][effSizeZ];
+        for (int dx = 0; dx < effSizeX; dx++) {
+            for (int dz = 0; dz < effSizeZ; dz++) {
+                for (int dy = 0; dy < sizeY; dy++) {
+                    mPos.set(minX + dx, placeY + dy, minZ + dz);
+                    BlockState st = level.getBlockState(mPos);
+                    if (!st.isAir()) {
+                        isNbt[dx][dy][dz] = true;
+                        if (st.is(Blocks.GRAVEL)) {
+                            level.setBlock(mPos, stone, Block.UPDATE_ALL);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Restaura o terreno original fora da mina, mantendo vazio apenas o interior e a escada de entrada
+        int surfaceY = surfaceCenter.getY();
+        for (int dx = 0; dx < effSizeX; dx++) {
+            for (int dz = 0; dz < effSizeZ; dz++) {
+                for (int dy = 0; dy < sizeY; dy++) {
+                    if (isNbt[dx][dy][dz]) continue;
+
+                    int worldY = placeY + dy;
+                    if (worldY > surfaceY) continue;
+
+                    boolean hasFloor = false;
+                    for (int y = dy - 1; y >= 0; y--) {
+                        if (isNbt[dx][y][dz]) { hasFloor = true; break; }
+                    }
+
+                    boolean hasCeiling = false;
+                    for (int y = dy + 1; y < sizeY; y++) {
+                        if (isNbt[dx][y][dz]) { hasCeiling = true; break; }
+                    }
+
+                    boolean hasWest = false, hasEast = false;
+                    for (int x = dx - 1; x >= 0; x--) {
+                        if (isNbt[x][dy][dz]) { hasWest = true; break; }
+                    }
+                    for (int x = dx + 1; x < effSizeX; x++) {
+                        if (isNbt[x][dy][dz]) { hasEast = true; break; }
+                    }
+
+                    boolean hasNorth = false, hasSouth = false;
+                    for (int z = dz - 1; z >= 0; z--) {
+                        if (isNbt[dx][dy][z]) { hasNorth = true; break; }
+                    }
+                    for (int z = dz + 1; z < effSizeZ; z++) {
+                        if (isNbt[dx][dy][z]) { hasSouth = true; break; }
+                    }
+
+                    boolean insideMine = (hasFloor && hasCeiling)
+                            || (hasFloor && ((hasWest && hasEast) || (hasNorth && hasSouth)));
+
+                    if (!insideMine) {
+                        BlockState orig = original[dx][dy][dz];
+                        if (!orig.isAir()) {
+                            mPos.set(minX + dx, worldY, minZ + dz);
+                            level.setBlock(mPos, orig.is(Blocks.GRAVEL) ? stone : orig, Block.UPDATE_ALL);
+                        }
+                    }
+                }
+            }
+        }
+
+        LOGGER.info("Mina NBT {} colocada em {} (baseY={}, altura={}, rotacao={})",
+                structureId, surfaceCenter, placeY, sizeY, rotation);
+        return size;
     }
 
     private static Vec3i tryPlaceNbtWithSize(ServerLevel level, String name, BlockPos center, Rotation rotation) {
@@ -614,8 +799,41 @@ public class CastleStructureBuilder {
         return chestPos;
     }
 
-    private static void clearContainersInArea(ServerLevel level, BlockPos center, int radius) {
-        BlockPos min = center.offset(-radius, -2, -radius);
+    public static BlockPos getMineFrontChestPos(KingdomData.Kingdom kingdom) {
+        BlockPos minePos = kingdom.getMinePos();
+        int eastOffset = switch (kingdom.currentTier) {
+            case 1 -> 8;
+            case 2 -> 11;
+            default -> 13;
+        };
+        // Simetrico ao Mestre da Mina (que fica em Z + 3)
+        return new BlockPos(minePos.getX() + eastOffset, minePos.getY() + 1, minePos.getZ() - 3);
+    }
+
+    private static void removeChestsInArea(ServerLevel level, BlockPos center, int radius, int depth) {
+        BlockPos min = center.offset(-radius, -depth, -radius);
+        BlockPos max = center.offset(radius, 35, radius);
+
+        for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
+            BlockEntity be = level.getBlockEntity(pos);
+            if (be instanceof ChestBlockEntity) {
+                level.removeBlockEntity(pos);
+                level.setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+            }
+        }
+    }
+
+    private static BlockPos placeMineFrontChest(ServerLevel level, KingdomData.Kingdom kingdom, BiomePalette palette) {
+        BlockPos chestPos = getMineFrontChestPos(kingdom);
+        level.getChunk(chestPos.getX() >> 4, chestPos.getZ() >> 4);
+        level.setBlock(chestPos.below(), palette.surfaceBlock().defaultBlockState(), Block.UPDATE_ALL);
+        level.setBlock(chestPos.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), Block.UPDATE_ALL);
+        return chestPos;
+    }
+
+    private static void clearContainersInArea(ServerLevel level, BlockPos center, int radius, int depth) {
+        BlockPos min = center.offset(-radius, -depth, -radius);
         BlockPos max = center.offset(radius, 35, radius);
 
         for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
@@ -627,9 +845,9 @@ public class CastleStructureBuilder {
         }
     }
 
-    private static List<ItemStack> collectAndClearArea(ServerLevel level, BlockPos center, int radius) {
+    private static List<ItemStack> collectAndClearArea(ServerLevel level, BlockPos center, int radius, int depth) {
         List<ItemStack> items = new ArrayList<>();
-        BlockPos min = center.offset(-radius, -2, -radius);
+        BlockPos min = center.offset(-radius, -depth, -radius);
         BlockPos max = center.offset(radius, 35, radius);
 
         for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
@@ -648,9 +866,9 @@ public class CastleStructureBuilder {
         return items;
     }
 
-    private static void restoreItemsToArea(ServerLevel level, BlockPos center, int radius, List<ItemStack> remaining) {
+    private static void restoreItemsToArea(ServerLevel level, BlockPos center, int radius, int depth, List<ItemStack> remaining) {
         if (remaining.isEmpty()) return;
-        BlockPos min = center.offset(-radius, -1, -radius);
+        BlockPos min = center.offset(-radius, -depth, -radius);
         BlockPos max = center.offset(radius, 35, radius);
 
         for (BlockPos pos : BlockPos.betweenClosed(min, max)) {

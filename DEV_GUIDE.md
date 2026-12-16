@@ -10,63 +10,73 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
 
 * **Sistema de Reinos e Salas:** Criação de reinos individuais com formação circular ao redor do centro da sala, lobby aéreo de espera e suporte para até 5 jogadores/NPCs por sala dinâmica. Cada reino inicia com **4 Guardas Reais** (enfileirados sem sobreposição), 1 Mineiro, 1 Fazendeiro, 1 Madeireiro e 1 Construtor Real.
 
-* **Progressão em Tiers (Tier 1 a Tier 5):** Evolução de nível do reino (a cada 10 níveis sobe 1 Tier) com melhoria automática das estruturas (`castelo_nv3.nbt`, `castelo_nv4.nbt`, `castelo_nv5.nbt` com ajuste individual de altura `getCastleYOffsetForTier`), **limpeza completa de vestígios** da construção anterior (incluindo `BlockEntity` e 2 camadas de fundação) e gatilhos automáticos de invasão por nível (`InvasionManager.onKingdomLevelReached`) e por Tier (`InvasionManager.onCastleTierReached`).
+* **Progressão em Tiers (Tier 1 a Tier 5):** Evolução de nível do reino (a cada 10 níveis sobe 1 Tier) com melhoria automática das estruturas (`castelo_nv3.nbt`, `castelo_nv4.nbt`, `castelo_nv5.nbt` com ajuste individual de altura `getCastleYOffsetForTier` e minas `novo_mina_nv1/2/3.nbt`), **limpeza completa de vestígios** da construção anterior (incluindo `BlockEntity`, subsolo e fundações) e gatilhos automáticos de invasão por nível (`InvasionManager.onKingdomLevelReached`) e por Tier (`InvasionManager.onCastleTierReached`).
 
 * **Estruturas Principais e Líderes NPC:**
+
   * **Castelo (Centro):** Abriga o **Rei** (núcleo do reino e ponto de respawn).
   * **Quartel / Barracks (Leste):** Abriga o **Líder da Guarda** (`ROLE_GUARD_LEADER` — recruta Guerreiros e Arqueiros customizados `KINGDOM_GUARD`).
-  * **Mina / Mine (Oeste):** Abriga o **Mestre da Mina** (`ROLE_MINE_MASTER` — recruta Mineiros e produz pedra, carvão, ferro, ouro, diamante e esmeralda conforme o nível).
+  * **Mina / Mine (Oeste — Subterrânea):** Carrega `novo_mina_nv1.nbt` (Era 1), `novo_mina_nv2.nbt` (Era 2) e `novo_mina_nv3.nbt` (Era 3+) rotacionadas em `CLOCKWISE_90` (entrada voltada para o Leste / Castelo). A estrutura é enterrada automaticamente (`tryPlaceMineNbt`), mantendo apenas a entrada acima da superfície, preservando o terreno natural ao redor sem abrir buracos externos e convertendo `GRAVEL` em `STONE` para evitar desabamentos. Todos os baús internos/decorativos do `.nbt` são removidos (`removeChestsInArea`), deixando apenas um **baú único de coleta** na frente da entrada (`getMineFrontChestPos`). O **Mestre da Mina** (`ROLE_MINE_MASTER`) fica posicionado no chão ao lado da entrada (`getMineMasterPos`, verificando céu aberto para nunca subir no telhado nos upgrades), enquanto os **Mineiros** nascem e permanecem dentro do subsolo da mina (`findSafeMineInteriorPos`).
   * **Fazenda / Farm (Norte):** Abriga o **Mestre da Fazenda** (`ROLE_FARM_MASTER` — recruta Fazendeiros e produz trigo, pão, carne, batata assada, maçã e maçã dourada conforme o nível).
   * **Carpintaria / Carpenter (Sul):** Abriga o **Mestre Carpinteiro** (`ROLE_CARPENTER_MASTER` — abre a `RecruiterScreen` com abas **Madeireiro** e **Construtor**), o **Construtor Real** (`ROLE_BUILDER_UNIT`) e os **Madeireiros** (`ROLE_LUMBERJACK_UNIT`), responsáveis pela produção de madeira (`OAK_LOG` e `OAK_PLANKS`) nos baús da Carpintaria.
+  * **Igreja (`igreja_nv2.nbt` — Construível pelo General):** Ao concluir a construção da `igreja_nv2.nbt` (`ProgressiveStructureBuilder.onJobCompleted`), o reino ativa `hasChurch = true`, registra a posição frontal externa (`setChurchPos`) e invoca o **Mestre Clérigo** (`ROLE_CLERIC_MASTER`), liberando o recrutamento de **Clérigos** (`ROLE_CLERIC_UNIT`) que curam o General e qualquer NPC ferido do próprio reino (com partículas, som e efeito de Regeneração a partir do Nv. 3).
 
 * **Proteção contra Sobreposição e Torre de Vigia Iluminada (`torre_vigia_nv2.nbt`):**
+
   * Cada obra erguida pelo General registra sua área ocupada (`KingdomData.OccupiedArea`) em `kingdom.builtStructures` e valida via `kingdom.isAreaOccupied(...)` antes de descontar recursos.
   * **Torre de Vigia Nv. 2 (`TORRE_VIGIA_NV2`):** Desbloqueada no Tier 2. Ao concluir a construção progressiva (`ProgressiveStructureBuilder.onJobCompleted`), aciona `emitWatchtowerLight(...)`, gerando um **domo 3D de iluminação invisível** (`Blocks.LIGHT`, nível 15, `Block.UPDATE_ALL`) em um **raio de 25 blocos** (iluminando a própria torre, o chão/telhados e camadas aéreas em `+6` e `+12` blocos).
 
 * **Limite Global de Cidadãos e Casas (`house_nv1.nbt`):**
-  * Os limites individuais por profissão foram substituídos por um **limite global de cidadãos** (`Guardas + Mineiros + Fazendeiros + Madeireiros`).
+
+  * Os limites individuais por profissão foram substituídos por um **limite global de cidadãos** (`Guardas + Mineiros + Fazendeiros + Madeireiros + Clérigos`).
   * Fórmula: `10 + (Tier * 5) + bonusCitizens` (Base: T1=15, T2=20, T3=25, T4=30, T5=35).
   * Cada estrutura **`house_nv1.nbt`** construída pelo General concede **`+5`** permanentes em `bonusCitizens`, atualizando o disco e a HUD imediatamente.
 
 * **Custos Padronizados e Escalonamento Real por Nível (Nv. 1 a Nv. 5):**
-  * **Custo Padrão (`payLeveledUnitCost` — válido para Guerreiro, Arqueiro, Mineiro, Fazendeiro, Madeireiro e Construtor):**
+
+  * **Custo Padrão (`payLeveledUnitCost` — válido para Guerreiro, Arqueiro, Mineiro, Fazendeiro, Madeireiro, Clérigo e Construtor):**
     * **Nv. 1:** 15 Madeiras (qualquer tipo via `isWoodItem`)
     * **Nv. 2:** 30 Pedras (`COBBLESTONE`, `STONE`, `COBBLED_DEEPSLATE`, `DEEPSLATE`)
     * **Nv. 3:** 45 Barras de Ferro
     * **Nv. 4:** 20 Diamantes
     * **Nv. 5:** 25 Barras de Netherita
   * `produceKingdomResources` lê o `TAG_LEVEL` de cada trabalhador vivo no reino via `collectWorkerLevels(...)`, escalando quantidade e desbloqueando recursos raros por nível:
-    * **Mineiros:** Nv.1 (pedregulho, carvão) → Nv.2 (+50% ferro) → Nv.3 (+ferro garantido, 35% ouro) → Nv.4 (+ouro garantido, 25% diamante) → Nv.5 (+50% diamante, 30% esmeralda).
+    * **Mineiros (depositam no baú frontal da Mina):** Nv.1 (pedregulho, carvão) → Nv.2 (+50% ferro) → Nv.3 (+ferro garantido, 35% ouro) → Nv.4 (+ouro garantido, 25% diamante) → Nv.5 (+50% diamante, 30% esmeralda).
     * **Fazendeiros:** Nv.1 (trigo, pão) → Nv.2 (+40% bife) → Nv.3 (+bife garantido, 50% batata assada) → Nv.4 (+maçã) → Nv.5 (+35% maçã dourada).
     * **Madeireiros:** Nv.1 (2 troncos) → Nv.2 (3 troncos, 2 tábuas) → Nv.3 (4 troncos, 4 tábuas) → Nv.4 (6 troncos, 6 tábuas) → Nv.5 (8 troncos, 8 tábuas).
+  * **Clérigos (`tickClericHealing`):** Patentes `Noviço` (Nv.1), `Acólito` (Nv.2), `Padre` (Nv.3), `Bispo` (Nv.4) e `Cardeal` (Nv.5). Escalam vida (20 → 52 HP), alcance de busca/cura, valor curado (3 → 14 HP), cooldown (5s → 2s) e aplicam `REGENERATION` a partir do Nv. 3 (Regen II no Nv. 5).
   * **Guardas (Guerreiros e Arqueiros):** `equipUnitByLevel` escala armadura, arma e atributos reais de combate:
     * **Vida (`MAX_HEALTH`):** 20 → 28 → 38 → 50 → 65 HP.
     * **Dano (`ATTACK_DAMAGE`):** 4.0 → 5.5 → 7.0 → 9.0 → 12.0.
     * **Velocidade (`MOVEMENT_SPEED`):** 0.28 → 0.29 → 0.30 → 0.31 → 0.33.
 
 * **Controle de Spawn Natural de Monstros:**
+
   * `KingdomEvents.onMobSpawnPositionCheck` intercepta `MobSpawnEvent.PositionCheck` no território do reino + margem de **48 blocos** (`KingdomManager.findKingdomNear`).
   * Bloqueia reforços em cadeia de Zumbis/Cascosos (`EntitySpawnReason.REINFORCEMENT`) e patrulhas (`PATROL`), reduz a frequência de spawn natural em 70% e impõe um teto de **4 monstros naturais** simultâneos na área — sem afetar invasões PvE.
 
-* **Sistema de NPCs, Reconciliação, Proteção e Anti-Fogo Amigo:**
-  * Recrutamento, ordens táticas e proteção gerenciados via tags persistentes (`TAG_ROLE`, `TAG_OWNER`, `TAG_PROTECTED`, `TAG_LEVEL`, `TAG_STATUS`, `TAG_BASE_NAME`).
-  * **Reconciliação de Contadores Vivos (`reconcileLiveNpcCounts`):** Antes de enviar cada snapshot da HUD, o servidor confere as entidades realmente vivas no território (Guardas, Mineiros, Fazendeiros, Madeireiros e Construtor) e corrige automaticamente qualquer dessincronização.
-  * **Permanência nos Setores (`tickTroopOrders`):** Mantém Mineiros, Fazendeiros, Madeireiros e o Construtor Real (quando ocioso) próximos aos seus respectivos postos de trabalho.
+* **Sistema de NPCs, Reconciliação, Vulnerabilidade e Anti-Fogo Amigo:**
+
+  * Recrutamento, ordens táticas e proteção gerenciados via tags persistentes (`TAG_ROLE`, `TAG_OWNER`, `TAG_PROTECTED`, `TAG_LEVEL`, `TAG_STATUS`, `TAG_BASE_NAME`, `TAG_HEAL_COOLDOWN`).
+  * **Reconciliação de Contadores Vivos (`reconcileLiveNpcCounts`):** Antes de enviar cada snapshot da HUD, o servidor confere as entidades realmente vivas no território (Guardas, Mineiros, Fazendeiros, Madeireiros, Clérigos e Construtor) e corrige automaticamente qualquer dessincronização.
+  * **Permanência nos Setores (`tickTroopOrders`):** Mantém Mineiros dentro do subsolo da mina, Fazendeiros/Madeireiros próximos aos seus setores, Clérigos próximos à Igreja (quando não há feridos) e o Construtor Real perto da Carpintaria.
   * **Status dos Guardas:** Cada guarda possui status visível no nome: **`[Ocioso]`** (`IDLE`), **`[Em Guarda]`** (`GUARDING`) e **`[Patrulhando]`** (`PATROLLING`). Novos comandos priorizam `IDLE` → `GUARDING` → `PATROLLING` (com desempate por distância).
-  * **Proteção de NPCs e Anti-Fogo Amigo (`onLivingIncomingDamage`):** Cancela qualquer dano (inclusive lava e monstros) em NPCs com `TAG_PROTECTED` (Construtor, Mestres e Trabalhadores) e bloqueia fogo amigo entre aliados do mesmo reino.
-  * **Contagem Global de Mortes (`onLivingDeath` + `onCitizenDied`):** Decrementa `guardsCount`, `minersCount`, `farmersCount` ou `lumberjacksCount` imediatamente quando qualquer cidadão morre, atualizando o disco e a HUD.
+  * **Proteção de Mestres e Vulnerabilidade dos Trabalhadores:** Apenas os Mestres e o Construtor Real mantêm `TAG_PROTECTED = true`. **Mineiros, Fazendeiros, Madeireiros e Clérigos** são vulneráveis (`TAG_PROTECTED = false`) e podem ser atacados ativamente por monstros próximos (`aggroMonstersOntoCitizens`, raio de 18 blocos), mantendo o anti-fogo amigo entre aliados do mesmo reino (`onLivingIncomingDamage`).
+  * **Contagem Global de Mortes (`onLivingDeath` + `onCitizenDied`):** Decrementa `guardsCount`, `minersCount`, `farmersCount`, `lumberjacksCount` ou `clericsCount` imediatamente quando qualquer cidadão morre, atualizando o disco e a HUD.
 
 * **GUI de Comandos do General (`[G]` — `GeneralCommandScreen`):**
-  * **Aba Estruturas:** Catálogo baseado no enum `BuildableStructure` com **barra de rolagem** via mouse scroll, listando Muralha da Cidade, Casa Nv.1, Fazenda Nv.2, Torre de Vigia Nv.2, Fazendas Nv.4/5, Castelos Nv.3/4/5, Estábulo Nv.3, Oficina Nv.3 e Fortaleza Sombria.
+
+  * **Aba Estruturas:** Catálogo baseado no enum `BuildableStructure` com **barra de rolagem** via mouse scroll, listando Muralhas (Madeira/Pedra), Casa Nv.1, Minas Nv.1/2/3, Fazenda Nv.2, Torre de Vigia Nv.2, Igreja Nv.2, Fazendas Nv.4/5, Castelos Nv.3/4/5, Estábulo Nv.3, Oficina Nv.3 e Fortaleza Sombria.
   * **Aba Tropas:** Seletor de tamanho de grupo e 4 ordens táticas (`KING`, `GOTO_GENERAL`, `FOLLOW_GENERAL`, `SURROUND`).
 
-* **GUI de Recrutamento (`RecruiterScreen`):** Tela de pergaminho (`recruiter_gui.png`) aberta ao interagir com os mestres de cada setor, com abas duplas para o **Líder da Guarda** (`Guerreiro` / `Arqueiro`) e para o **Mestre Carpinteiro** (`Madeireiro` / `Construtor`), exibindo os custos padronizados de Nv. 1 a Nv. 5 com validação visual verde/vermelha em tempo real.
+* **GUI de Recrutamento (`RecruiterScreen`):** Tela de pergaminho (`recruiter_gui.png`) aberta ao interagir com os mestres de cada setor (incluindo o **Mestre Clérigo**), com abas duplas para o **Líder da Guarda** (`Guerreiro` / `Arqueiro`) e para o **Mestre Carpinteiro** (`Madeireiro` / `Construtor`), exibindo os custos padronizados de Nv. 1 a Nv. 5 com validação visual verde/vermelha em tempo real.
 
 * **Respawn Customizado:** Ao morrer, o jogador é teleportado diretamente para o trono do seu Castelo.
 
 * **HUD Reativa e Recolhível (`[H]`):** Painel discreto no canto superior direito sincronizado via rede (`KingdomHudPayload`), exibindo nível, tier, minérios, madeiras, comida, animais, monstros, guardas, mineiros, fazendeiros, **madeireiros**, **construtor** e o contador global de **`Cidadaos: X/Y`**.
 
 * **Sistema Modular de Invasões PvE:**
+
   * Arquitetura extensível baseada em registro (`InvasionRegistry` + `InvasionDefinition`), com suporte a invasões **com ou sem estrutura `.nbt`** (`structureId == null`), barra de progresso (`ServerBossEvent`), marchas guiadas contra os reinos da sala e comando `/invasao` (`start`, `stop`, `status`).
   * **Invasão Orc Nv. 1 (`orc_invasion_lv1`):** Dispara no **Nível 7**, sem `.nbt`, 2 ondas, barra verde (`orc_nv1`, `fera_do_pantano`, `verme`).
   * **Invasão Drow (`drow_invasion`):** Dispara no **Nível 12**, sem `.nbt`, 3 ondas, barra roxa (`drow_1`, `drow_2`, `drow_3`, `escorpiao_drow`, `minecraft:spider`).
@@ -99,6 +109,7 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
    * `source.hasPermission(2)` foi removido. Use `Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)`.
 5. **Barra de Chefe (`ServerBossEvent`):**
    * O construtor exige um `UUID` como primeiro parâmetro:
+
      ```java
      new ServerBossEvent(UUID.randomUUID(), Component.literal("..."), BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS);
      ```
@@ -143,7 +154,7 @@ OneKingdown/
         │   │   ├── gui/
         │   │   │   ├── GeneralCommandScreen.java   # GUI [G] (Estruturas com scroll + Tropas)
         │   │   │   ├── KingDialogueOverlay.java    # Pergaminho não-bloqueante do Rei
-        │   │   │   └── RecruiterScreen.java        # GUI de recrutamento com custos padronizados Nv.1-5
+        │   │   │   └── RecruiterScreen.java        # GUI de recrutamento (incluindo Mestre Clérigo)
         │   │   ├── model/
         │   │   │   ├── OrcNv1Model.java            # Modelo 26.3 do Orc Nv. 1
         │   │   │   ├── FeraDoPantanoModel.java     # Modelo 26.3 da Fera do Pântano
@@ -161,13 +172,13 @@ OneKingdown/
         │   │   ├── ModEntities.java                # Registro de entidades (Guard, Orcs, Drows, Escorpião)
         │   │   └── OrcInvasionMob.java             # Classe base com IA e atributos dos mobs das invasões
         │   ├── structure/
-        │   │   ├── BuildableStructure.java         # Catálogo (enum) incluindo TORRE_VIGIA_NV2
-        │   │   └── ProgressiveStructureBuilder.java# Construção camada a camada e luz 3D da Torre de Vigia
+        │   │   ├── BuildableStructure.java         # Catálogo (enum) incluindo IGREJA_NV2, TORRE_VIGIA_NV2 e MINA_NV1..3
+        │   │   └── ProgressiveStructureBuilder.java# Construção camada a camada, luz 3D e invocação do Mestre Clérigo
         │   ├── kingdom/
-        │   │   ├── KingdomData.java                # Modelo de dados, OccupiedArea, buildersCount e limite global
+        │   │   ├── KingdomData.java                # Modelo de dados, OccupiedArea, clericsCount, churchPos e limite global
         │   │   ├── KingdomManager.java             # Regras de negócio, findKingdomNear, onCitizenDied e HUD
-        │   │   ├── KingdomNpcManager.java          # NPCs, custos padronizados, reconciliação e permanência
-        │   │   ├── CastleStructureBuilder.java     # Terraplanagem, limpeza dinâmica de upgrades e NBT
+        │   │   ├── KingdomNpcManager.java          # NPCs, cura de Clérigos, aggro de monstros, mineiros no subsolo
+        │   │   ├── CastleStructureBuilder.java     # Terraplanagem, minas subterrâneas (novo_mina_nv1..3), baú frontal
         │   │   ├── KingdomEvents.java              # Spawn cap natural, proteção NPC, morte de cidadãos e /reino
         │   │   ├── KingdomHudPayload.java          # Pacote de rede (14 campos incluindo Madeireiros e Construtor)
         │   │   └── KingdomHudOverlay.java          # Renderização da HUD recolhível [H] completa
@@ -202,7 +213,11 @@ OneKingdown/
                         ├── farm_house_nv4_by_norcik1.nbt
                         ├── farm_house_nv5.nbt
                         ├── house_nv1.nbt
+                        ├── igreja_nv2.nbt
                         ├── infernal_blackstone_citadel.nbt
+                        ├── novo_mina_nv1.nbt
+                        ├── novo_mina_nv2.nbt
+                        ├── novo_mina_nv3.nbt
                         ├── torre_vigia_nv2.nbt
                         └── workshop_nv3.nbt
 ```
@@ -210,6 +225,7 @@ OneKingdown/
 ## 5. Arquitetura Detalhada
 
 ### 5.1. Entrypoint (`Onekingdown.java`)
+
 * **`modEventBus`:** Registra `commonSetup`, `KingdomHudPayload::registerPayloads`, `ModEntities::registerAttributes`, `BLOCKS`, `ITEMS`, `CREATIVE_MODE_TABS`, `ModEntities.ENTITY_TYPES` e `addCreative`.
 * **`NeoForge.EVENT_BUS` (Servidor/Comum):**
   * Handlers de `KingdomEvents`: `onServerStarting`, `onServerStopping`, `onServerTick`, `onMobSpawnPositionCheck`, `onEntityInteract`, `onPlayerLoggedIn`, `onPlayerRespawn`, `onBlockBreak`, `onBlockPlace`, `onLivingDeath`, `onLivingIncomingDamage`, `onRegisterCommands`.
@@ -221,6 +237,7 @@ OneKingdown/
   * `onClientSetup(FMLClientSetupEvent)` → registra overlays de HUD, minimapa, comandos do General, diálogo do Rei e `WorldMapCache`.
 
 ### 5.2. Fluxo de Sincronização da HUD (Server → Client)
+
 1. **Coleta no Servidor (`KingdomManager.sendHudSnapshot`):**
    * Chama `KingdomNpcManager.reconcileLiveNpcCounts(overworld, kingdom)` para sincronizar os contadores com as entidades vivas no reino.
    * Varre todos os `BlockEntity` que implementam `Container` dentro dos limites do reino contabilizando `ores`, `wood` e `food`.
@@ -232,13 +249,17 @@ OneKingdown/
    * Painel recolhível no canto superior direito alternado pela tecla **`H`**, exibindo todas as categorias de tropas/trabalhadores (incluindo `Madeireiros` e `Construtor`) e `Cidadaos: X/Y` na linha inferior.
 
 ### 5.3. Sistema de NPCs, Tropas e Construções
+
+* **Mina Subterrânea (`CastleStructureBuilder.tryPlaceMineNbt` + `KingdomNpcManager`):** Usa `novo_mina_nv1/2/3.nbt` rotacionados em `CLOCKWISE_90` (entrada para o Leste), enterrados abaixo de `kingdom.centerY`, com restauração do terreno externo, conversão de `GRAVEL` para `STONE`, remoção de baús internos (`removeChestsInArea`) e um único baú de coleta frontal (`getMineFrontChestPos`). O Mestre da Mina é posicionado no chão ao lado da entrada (`getMineMasterPos`) e os Mineiros ficam no interior subterrâneo (`findSafeMineInteriorPos`).
+* **Igreja e Clérigos (`ProgressiveStructureBuilder.onJobCompleted` + `KingdomNpcManager.tickClericHealing`):** O Mestre Clérigo só é invocado após a conclusão da `igreja_nv2.nbt` (`kingdom.hasChurch`). Clérigos curam o General e qualquer aliado ferido do reino, escalando cura, alcance, cooldown e Regeneração por nível.
 * **Carpintaria (Sul):** Posição `getCarpenterPos()` com construção procedural (ou `carpenter_tier_<tier>.nbt`). Abriga o **Mestre Carpinteiro** (`ROLE_CARPENTER_MASTER`), o **Construtor Real** (`ROLE_BUILDER_UNIT`) e os **Madeireiros** (`ROLE_LUMBERJACK_UNIT`, contador `lumberjacksCount`).
 * **Recrutamento Padronizado e População (`KingdomData` + `KingdomNpcManager` + `PlaceStructurePayload`):** `payLeveledUnitCost` aplica a tabela única de custos (15 Madeiras, 30 Pedras, 45 Ferros, 20 Diamantes, 25 Netheritas). `hasCitizenSpace()` valida contra `getMaxCitizens()` (`10 + Tier * 5 + bonusCitizens`), que recebe `+5` a cada `house_nv1.nbt` erguida.
 * **Torre de Vigia (`ProgressiveStructureBuilder.emitWatchtowerLight`):** Ao concluir `torre_vigia_nv2`, posiciona blocos invisíveis `Blocks.LIGHT` (nível 15, `Block.UPDATE_ALL`) na estrutura da torre, no chão/telhados e em camadas aéreas (`+6` e `+12`) dentro do raio de 25 blocos.
 * **Controle de Spawn Natural (`KingdomEvents.onMobSpawnPositionCheck`):** Impede reforços em cadeia (`REINFORCEMENT`), patrulhas (`PATROL`) e limita monstros naturais a 4 simultâneos dentro do reino + 48 blocos de margem.
-* **Proteção e Anti-Fogo Amigo (`KingdomEvents.onLivingIncomingDamage`):** Protege NPCs marcados com `TAG_PROTECTED` contra qualquer dano (lava/monstros) e cancela fogo amigo entre aliados do mesmo reino.
+* **Proteção, Vulnerabilidade e Anti-Fogo Amigo (`KingdomEvents.onLivingIncomingDamage` + `aggroMonstersOntoCitizens`):** Mestres e Construtor mantêm `TAG_PROTECTED`; trabalhadores e clérigos podem ser atacados por monstros próximos, mantendo bloqueio de fogo amigo entre aliados do mesmo reino.
 
 ### 5.4. Sistema Modular de Invasões (`invasion/`)
+
 * **`InvasionDefinition` / `InvasionRegistry`:**
   * `ORC_INVASION_LV1`: ID `orc_invasion_lv1`, `structureId = null`, disparada no **Nível 7**, 2 ondas, 5 inimigos base, barra verde.
   * `DROW_INVASION`: ID `drow_invasion`, `structureId = null`, disparada no **Nível 12**, 3 ondas, 6 inimigos base, barra roxa.
@@ -248,6 +269,7 @@ OneKingdown/
 ## 6. Manual do Desenvolvedor
 
 ### 6.1. Configurando o Projeto em uma Nova Máquina
+
 Ao clonar o repositório em outro PC, o erro mais comum é `UnsupportedClassVersionError: class file version 69.0, this version only recognizes up to 65.0` (IntelliJ usando Java 21). Configure:
 
 1. **Project SDK:** `Ctrl + Alt + Shift + S` → **Project** → **JDK 25**.
@@ -273,8 +295,10 @@ git push origin main
    * Criar entidades customizadas de demônios para substituir os mobs vanilla da `INFERNAL_CITADEL`.
    * Opcional: adicionar estruturas `.nbt` dedicadas (acampamento orc / posto avançado drow) para as invasões de nível 7 e 12.
 2. **Estruturas Dedicadas por Tier:**
-   * Adicionar schematics `.nbt` dedicados para `carpenter_tier_1..5`, `barracks_tier_1..5` e `mine_tier_1..5`.
-3. **Invasões PvP e Salas Dinâmicas (até 5 jogadores):**
+   * Adicionar schematics `.nbt` dedicados para `carpenter_tier_1..5` e `barracks_tier_1..5`.
+3. **HUD de Clérigos:**
+   * Exibir o contador de `Clerigos` diretamente no painel recolhível `[H]` (`KingdomHudPayload` + `KingdomHudOverlay`).
+4. **Invasões PvP e Salas Dinâmicas (até 5 jogadores):**
    * Mecânica de ataque entre reinos vizinhos na mesma sala.
-4. **Polimento e Localização:**
+5. **Polimento e Localização:**
    * Criar `src/main/resources/assets/onekingdown/lang/pt_br.json` para tradução de teclas, nomes de entidades e mensagens.

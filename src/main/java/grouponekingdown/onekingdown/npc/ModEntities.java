@@ -20,6 +20,11 @@ public class ModEntities {
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "kingdom_guard")
     );
 
+    public static final ResourceKey<EntityType<?>> KINGDOM_KING_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "kingdom_king")
+    );
+
     public static final ResourceKey<EntityType<?>> ORC_NV1_KEY = ResourceKey.create(
             Registries.ENTITY_TYPE,
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "orc_nv1")
@@ -61,6 +66,13 @@ public class ModEntities {
                     .sized(0.6F, 1.8F)
                     .clientTrackingRange(8)
                     .build(KINGDOM_GUARD_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomNpcEntity>> KINGDOM_KING =
+            ENTITY_TYPES.register("kingdom_king", () -> EntityType.Builder
+                    .of(KingdomNpcEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(KINGDOM_KING_KEY));
 
     public static final DeferredHolder<EntityType<?>, EntityType<OrcInvasionMob>> ORC_NV1 =
             ENTITY_TYPES.register("orc_nv1", () -> EntityType.Builder
@@ -113,6 +125,7 @@ public class ModEntities {
 
     public static void registerAttributes(EntityAttributeCreationEvent event) {
         event.put(KINGDOM_GUARD.get(), KingdomGuardEntity.createAttributes().build());
+        event.put(KINGDOM_KING.get(), KingdomNpcEntity.createAttributes().build());
         event.put(ORC_NV1.get(), OrcInvasionMob.createOrcAttributes().build());
         event.put(FERA_DO_PANTANO.get(), OrcInvasionMob.createFeraAttributes().build());
         event.put(VERME.get(), OrcInvasionMob.createVermeAttributes().build());

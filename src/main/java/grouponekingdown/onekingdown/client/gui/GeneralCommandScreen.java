@@ -94,8 +94,11 @@ public class GeneralCommandScreen extends Screen {
                 int rowY = top + 66 + (rowIndex * ROW_HEIGHT);
                 int woodCost = structure.getWoodCost(tier);
                 int oreCost = structure.getOreCost(tier);
-                String label = "[T" + structure.requiredTier + "] " + structure.displayName
-                        + " | Mad:" + woodCost + " Min:" + oreCost + " (" + structure.buildTimeSeconds + "s)";
+                String costPart = oreCost > 0
+                        ? "Mad:" + woodCost + " Min:" + oreCost
+                        : "Mad:" + woodCost;
+                String label = "[Era " + structure.requiredTier + "] " + structure.displayName
+                        + " | " + costPart + " (" + structure.buildTimeSeconds + "s)";
 
                 this.addRenderableWidget(Button.builder(Component.literal(label), btn -> {
                     if (structure.perimeterWall) {
@@ -191,8 +194,8 @@ public class GeneralCommandScreen extends Screen {
         if (!this.troopsTab) {
             int tier = getCurrentTier();
             String info = isCreativeMode()
-                    ? "Criativo | Todas as estruturas liberadas (Tier " + tier + ")"
-                    : "Sobrevivencia | Estruturas ate Tier " + tier + " (Inventario + Baus)";
+                    ? "Criativo | Todas as estruturas liberadas (Era " + tier + ")"
+                    : "Sobrevivencia | Estruturas ate Era " + tier + " (Inventario + Baus)";
             gui.centeredText(this.font, info, this.width / 2, top + 52, 0xFFFFD700);
 
             // Barra de rolagem visual

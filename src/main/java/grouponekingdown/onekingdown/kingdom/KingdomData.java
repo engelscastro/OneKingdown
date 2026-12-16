@@ -107,7 +107,14 @@ public class KingdomData {
         public int farmersCount = 1;
         public int lumberjacksCount = 1;
         public int buildersCount = 1;
+        public int clericsCount = 0;
         public int bonusCitizens = 0; // +5 por cada house_nv1.nbt construida
+
+        // Posicao da Igreja (igreja_nv2.nbt) quando construida pelo General
+        public boolean hasChurch = false;
+        public int churchX = 0;
+        public int churchY = 0;
+        public int churchZ = 0;
 
         // Areas ocupadas por construcoes erguidas pelo General
         public List<OccupiedArea> builtStructures = new ArrayList<>();
@@ -135,7 +142,12 @@ public class KingdomData {
             this.farmersCount = 1;
             this.lumberjacksCount = 1;
             this.buildersCount = 1;
+            this.clericsCount = 0;
             this.bonusCitizens = 0;
+            this.hasChurch = false;
+            this.churchX = 0;
+            this.churchY = 0;
+            this.churchZ = 0;
             this.builtStructures = new ArrayList<>();
         }
 
@@ -188,6 +200,20 @@ public class KingdomData {
             return new BlockPos(centerX, centerY, centerZ + offset);
         }
 
+        public BlockPos getChurchPos() {
+            if (hasChurch) {
+                return new BlockPos(churchX, churchY, churchZ);
+            }
+            return new BlockPos(centerX - 6, centerY, centerZ + 2);
+        }
+
+        public void setChurchPos(BlockPos pos) {
+            this.hasChurch = true;
+            this.churchX = pos.getX();
+            this.churchY = pos.getY();
+            this.churchZ = pos.getZ();
+        }
+
         public boolean isAreaOccupied(int minX, int maxX, int minZ, int maxZ) {
             // 1. Checa contra as 5 construcoes base do reino
             if (intersectsBox(getCenterPos(), 16, minX, maxX, minZ, maxZ)) return true;
@@ -222,13 +248,13 @@ public class KingdomData {
             return bMinX <= maxX && bMaxX >= minX && bMinZ <= maxZ && bMaxZ >= minZ;
         }
 
-        // Limite global de cidadaos (Guardas + Mineiros + Fazendeiros + Madeireiros)
+        // Limite global de cidadaos (Guardas + Mineiros + Fazendeiros + Madeireiros + Clerigos)
         public int getTotalCitizens() {
-            return guardsCount + minersCount + farmersCount + lumberjacksCount;
+            return guardsCount + minersCount + farmersCount + lumberjacksCount + clericsCount;
         }
 
         public int getMaxCitizens() {
-            // Base por Tier: T1=15, T2=20, T3=25, T4=30, T5=35 (+5 por cada house_nv1)
+            // Base por Era: Era 1=15, Era 2=20, Era 3=25, Era 4=30, Era 5=35 (+5 por cada house_nv1)
             return 10 + (currentTier * 5) + bonusCitizens;
         }
 
@@ -250,6 +276,10 @@ public class KingdomData {
         }
 
         public int getMaxLumberjacks() {
+            return getMaxCitizens();
+        }
+
+        public int getMaxClerics() {
             return getMaxCitizens();
         }
 

@@ -77,8 +77,8 @@ public record PlaceStructurePayload(
             if (!player.isCreative() && !structure.isUnlockedFor(tier)) {
                 player.sendSystemMessage(Component.literal(
                         "§c[General] A estrutura §f" + structure.displayName
-                                + "§c exige o §eTier " + structure.requiredTier
-                                + "§c (seu reino esta no Tier " + tier + ")."
+                                + "§c exige a §eEra " + structure.requiredTier
+                                + "§c (seu reino esta na Era " + tier + ")."
                 ));
                 return;
             }
@@ -86,7 +86,7 @@ public record PlaceStructurePayload(
             ServerLevel overworld = player.level().getServer().overworld();
 
             if (structure.perimeterWall && ProgressiveStructureBuilder.isBuildingWallFor(kingdom.ownerUuid)) {
-                player.sendSystemMessage(Component.literal("§e[General] O Construtor ja esta erguendo a Muralha da Cidade!"));
+                player.sendSystemMessage(Component.literal("§e[General] O Construtor ja esta erguendo uma muralha no perimetro!"));
                 return;
             }
 
@@ -136,9 +136,12 @@ public record PlaceStructurePayload(
                 int availOres = KingdomNpcManager.countHybridOres(overworld, player, kingdom);
 
                 if (availWood < woodCost || availOres < oreCost) {
+                    String requiredText = oreCost > 0
+                            ? "§e" + woodCost + " Madeira§c e §b" + oreCost + " Minerios"
+                            : "§e" + woodCost + " Madeira§c";
                     player.sendSystemMessage(Component.literal(
-                            "§c[General] Recursos insuficientes (Tier " + tier + ") para §f" + structure.displayName
-                                    + "§c! Necessario: §e" + woodCost + " Madeira§c e §b" + oreCost + " Minerios"
+                            "§c[General] Recursos insuficientes (Era " + tier + ") para §f" + structure.displayName
+                                    + "§c! Necessario: " + requiredText
                                     + " §7(Disponivel: " + availWood + " Mad / " + availOres + " Min)."
                     ));
                     return;
@@ -172,7 +175,9 @@ public record PlaceStructurePayload(
 
                 String costTag = player.isCreative()
                         ? "§7(Criativo)"
-                        : "§7(-" + woodCost + " Mad, -" + oreCost + " Min)";
+                        : (oreCost > 0
+                        ? "§7(-" + woodCost + " Mad, -" + oreCost + " Min)"
+                        : "§7(-" + woodCost + " Mad)");
                 player.sendSystemMessage(Component.literal(
                         "§e[General] Construtor Real enviado para erguer §f" + structure.displayName + " " + costTag + "!"
                 ));
