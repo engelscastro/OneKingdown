@@ -125,6 +125,39 @@ public class KingdomNpcManager {
         return startY + 1;
     }
 
+    private static BlockPos getGuardLeaderPos(ServerLevel level, KingdomData.Kingdom kingdom) {
+        BlockPos barracksPos = kingdom.getBarracksPos();
+        int startWest = switch (kingdom.currentTier) {
+            case 1 -> 8;
+            case 2 -> 10;
+            default -> 12;
+        };
+        int groundY = barracksPos.getY() + 1;
+        int z = barracksPos.getZ() + 3;
+
+        // Avanca para Oeste (-X, em direcao ao Castelo) ate encontrar chao aberto (evita telhado)
+        for (int offset = startWest; offset <= startWest + 8; offset++) {
+            int x = barracksPos.getX() - offset;
+            level.getChunk(x >> 4, z >> 4);
+
+            BlockPos floor = new BlockPos(x, groundY - 1, z);
+            BlockPos feet = new BlockPos(x, groundY, z);
+            BlockPos head = feet.above();
+            BlockPos aboveHead = head.above();
+
+            boolean hasFloor = !level.getBlockState(floor).getCollisionShape(level, floor).isEmpty();
+            boolean feetFree = level.getBlockState(feet).getCollisionShape(level, feet).isEmpty();
+            boolean headFree = level.getBlockState(head).getCollisionShape(level, head).isEmpty();
+            boolean openSky = level.getBlockState(aboveHead).getCollisionShape(level, aboveHead).isEmpty();
+
+            if (hasFloor && feetFree && headFree && openSky) {
+                return feet;
+            }
+        }
+
+        return new BlockPos(barracksPos.getX() - startWest, groundY, z);
+    }
+
     private static BlockPos getMineMasterPos(ServerLevel level, KingdomData.Kingdom kingdom) {
         BlockPos minePos = kingdom.getMinePos();
         int startEast = switch (kingdom.currentTier) {
@@ -158,6 +191,71 @@ public class KingdomNpcManager {
         return new BlockPos(minePos.getX() + startEast, groundY, z);
     }
 
+    private static BlockPos getFarmMasterPos(ServerLevel level, KingdomData.Kingdom kingdom) {
+        BlockPos farmPos = kingdom.getFarmPos();
+        int startSouth = switch (kingdom.currentTier) {
+            case 1 -> 8;
+            case 2 -> 10;
+            default -> 12;
+        };
+        int groundY = farmPos.getY() + 1;
+        int x = farmPos.getX() - 3;
+
+        // Avanca para Sul (+Z) ate encontrar chao aberto no nivel da superficie (evita telhado)
+        for (int offset = startSouth; offset <= startSouth + 8; offset++) {
+            int z = farmPos.getZ() + offset;
+            level.getChunk(x >> 4, z >> 4);
+
+            BlockPos floor = new BlockPos(x, groundY - 1, z);
+            BlockPos feet = new BlockPos(x, groundY, z);
+            BlockPos head = feet.above();
+            BlockPos aboveHead = head.above();
+
+            boolean hasFloor = !level.getBlockState(floor).getCollisionShape(level, floor).isEmpty();
+            boolean feetFree = level.getBlockState(feet).getCollisionShape(level, feet).isEmpty();
+            boolean headFree = level.getBlockState(head).getCollisionShape(level, head).isEmpty();
+            boolean openSky = level.getBlockState(aboveHead).getCollisionShape(level, aboveHead).isEmpty();
+
+            if (hasFloor && feetFree && headFree && openSky) {
+                return feet;
+            }
+        }
+
+        return new BlockPos(x, groundY, farmPos.getZ() + startSouth);
+    }
+
+    private static BlockPos getCarpenterMasterPos(ServerLevel level, KingdomData.Kingdom kingdom) {
+        BlockPos carpPos = kingdom.getCarpenterPos();
+        int startNorth = switch (kingdom.currentTier) {
+            case 1 -> 8;
+            case 2 -> 10;
+            default -> 12;
+        };
+        int groundY = carpPos.getY() + 1;
+        int x = carpPos.getX() + 3;
+
+        // Avanca para Norte (-Z) ate encontrar chao aberto no nivel da superficie (evita telhado)
+        for (int offset = startNorth; offset <= startNorth + 8; offset++) {
+            int z = carpPos.getZ() - offset;
+            level.getChunk(x >> 4, z >> 4);
+
+            BlockPos floor = new BlockPos(x, groundY - 1, z);
+            BlockPos feet = new BlockPos(x, groundY, z);
+            BlockPos head = feet.above();
+            BlockPos aboveHead = head.above();
+
+            boolean hasFloor = !level.getBlockState(floor).getCollisionShape(level, floor).isEmpty();
+            boolean feetFree = level.getBlockState(feet).getCollisionShape(level, feet).isEmpty();
+            boolean headFree = level.getBlockState(head).getCollisionShape(level, head).isEmpty();
+            boolean openSky = level.getBlockState(aboveHead).getCollisionShape(level, aboveHead).isEmpty();
+
+            if (hasFloor && feetFree && headFree && openSky) {
+                return feet;
+            }
+        }
+
+        return new BlockPos(x, groundY, carpPos.getZ() - startNorth);
+    }
 
     private static BlockPos findSafeMineInteriorPos(ServerLevel level, KingdomData.Kingdom kingdom, int salt) {
         BlockPos minePos = kingdom.getMinePos();
@@ -293,14 +391,14 @@ public class KingdomNpcManager {
         int currentClerics = 0;
 
         int kingY = findSafeStandingY(level, kingdom.centerX, kingdom.centerY, kingdom.centerZ - 1);
-        BlockPos barracksPos = kingdom.getBarracksPos();
-        int barracksY = findSafeStandingY(level, barracksPos.getX(), barracksPos.getY(), barracksPos.getZ());
+        BlockPos guardLeaderPos = getGuardLeaderPos(level, kingdom);
+        int guardLeaderY = guardLeaderPos.getY();
         BlockPos mineMasterPos = getMineMasterPos(level, kingdom);
         int mineMasterY = mineMasterPos.getY();
-        BlockPos farmPos = kingdom.getFarmPos();
-        int farmY = findSafeStandingY(level, farmPos.getX(), farmPos.getY(), farmPos.getZ() + 2);
-        BlockPos carpenterPos = kingdom.getCarpenterPos();
-        int carpenterY = findSafeStandingY(level, carpenterPos.getX(), carpenterPos.getY(), carpenterPos.getZ() - 1);
+        BlockPos farmMasterPos = getFarmMasterPos(level, kingdom);
+        int farmMasterY = farmMasterPos.getY();
+        BlockPos carpenterMasterPos = getCarpenterMasterPos(level, kingdom);
+        int carpenterMasterY = carpenterMasterPos.getY();
         BlockPos churchPos = kingdom.getChurchPos();
         int churchY = findSafeStandingY(level, churchPos.getX(), churchPos.getY(), churchPos.getZ());
 
@@ -327,7 +425,7 @@ public class KingdomNpcManager {
                         continue;
                     }
                     hasGuardLeader = true;
-                    e.teleportTo(barracksPos.getX() + 0.5, barracksY, barracksPos.getZ() + 0.5);
+                    e.teleportTo(guardLeaderPos.getX() + 0.5, guardLeaderY, guardLeaderPos.getZ() + 0.5);
                 }
                 case ROLE_MINE_MASTER -> {
                     if (hasMineMaster) {
@@ -343,7 +441,7 @@ public class KingdomNpcManager {
                         continue;
                     }
                     hasFarmMaster = true;
-                    e.teleportTo(farmPos.getX() + 0.5, farmY, farmPos.getZ() + 2.0);
+                    e.teleportTo(farmMasterPos.getX() + 0.5, farmMasterY, farmMasterPos.getZ() + 0.5);
                 }
                 case ROLE_CARPENTER_MASTER -> {
                     if (hasCarpenterMaster) {
@@ -351,7 +449,7 @@ public class KingdomNpcManager {
                         continue;
                     }
                     hasCarpenterMaster = true;
-                    e.teleportTo(carpenterPos.getX() + 0.5, carpenterY, carpenterPos.getZ() - 0.5);
+                    e.teleportTo(carpenterMasterPos.getX() + 0.5, carpenterMasterY, carpenterMasterPos.getZ() + 0.5);
                 }
                 case ROLE_CLERIC_MASTER -> {
                     if (!kingdom.hasChurch || hasClericMaster) {
@@ -414,7 +512,7 @@ public class KingdomNpcManager {
 
         if (!hasGuardLeader) {
             spawnStationaryNpc(level, kingdom, ROLE_GUARD_LEADER, "§c§lLíder da Guarda",
-                    barracksPos.getX() + 0.5, barracksY, barracksPos.getZ() + 0.5, true);
+                    guardLeaderPos.getX() + 0.5, guardLeaderY, guardLeaderPos.getZ() + 0.5, true);
         }
 
         if (!hasMineMaster) {
@@ -424,12 +522,12 @@ public class KingdomNpcManager {
 
         if (!hasFarmMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_FARM_MASTER, "§a§lMestre da Fazenda",
-                    farmPos.getX() + 0.5, farmY, farmPos.getZ() + 2.0, true);
+                    farmMasterPos.getX() + 0.5, farmMasterY, farmMasterPos.getZ() + 0.5, true);
         }
 
         if (!hasCarpenterMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_CARPENTER_MASTER, "§6§lMestre Carpinteiro",
-                    carpenterPos.getX() + 0.5, carpenterY, carpenterPos.getZ() - 0.5, true);
+                    carpenterMasterPos.getX() + 0.5, carpenterMasterY, carpenterMasterPos.getZ() + 0.5, true);
         }
 
         if (kingdom.hasChurch && !hasClericMaster) {
@@ -482,10 +580,10 @@ public class KingdomNpcManager {
         Mob builder = createMob(level, "villager");
         if (builder == null) return null;
 
-        BlockPos carpenterPos = kingdom.getCarpenterPos();
-        int bx = carpenterPos.getX() - 1;
-        int bz = carpenterPos.getZ();
-        int by = findSafeStandingY(level, bx, carpenterPos.getY(), bz);
+        BlockPos carpFront = getCarpenterMasterPos(level, kingdom);
+        int bx = carpFront.getX() - 2;
+        int bz = carpFront.getZ();
+        int by = findSafeStandingY(level, bx, kingdom.getCarpenterPos().getY(), bz);
 
         builder.setPos(bx + 0.5, by, bz + 0.5);
         builder.setCustomName(Component.literal("§6§lConstrutor Real"));
@@ -815,7 +913,7 @@ public class KingdomNpcManager {
         if (!"BUILDER".equals(unitType) && !kingdom.hasCitizenSpace()) {
             player.sendSystemMessage(Component.literal(
                     "§c[Reino] Limite de cidadaos atingido (" + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
-                            + "). Construa Casas (house_nv1) ou evolua a Era do Castelo!"
+                            + "). Construa Casas (casa_nv1) ou evolua a Era do Castelo!"
             ));
             return;
         }
@@ -932,10 +1030,18 @@ public class KingdomNpcManager {
         if (isMiner) {
             BlockPos insidePos = findSafeMineInteriorPos(level, kingdom, kingdom.minersCount);
             worker.setPos(insidePos.getX() + 0.5, insidePos.getY(), insidePos.getZ() + 0.5);
+        } else if (isLumberjack) {
+            BlockPos carpFront = getCarpenterMasterPos(level, kingdom);
+            int cx = carpFront.getX() - 2;
+            int cz = carpFront.getZ();
+            int cy = findSafeStandingY(level, cx, kingdom.getCarpenterPos().getY(), cz);
+            worker.setPos(cx + 0.5, cy, cz + 0.5);
         } else {
-            BlockPos base = isLumberjack ? kingdom.getCarpenterPos() : kingdom.getFarmPos();
-            int wy = findSafeStandingY(level, base.getX() + 1, base.getY(), base.getZ() + 1);
-            worker.setPos(base.getX() + 1.5, wy, base.getZ() + 1.5);
+            BlockPos farmFront = getFarmMasterPos(level, kingdom);
+            int fx = farmFront.getX() + 2;
+            int fz = farmFront.getZ();
+            int fy = findSafeStandingY(level, fx, kingdom.getFarmPos().getY(), fz);
+            worker.setPos(fx + 0.5, fy, fz + 0.5);
         }
 
         String label = (isMiner ? "§7Mineiro" : (isLumberjack ? "§6Madeireiro" : "§2Fazendeiro")) + " Nv." + unitLevel;
@@ -1090,7 +1196,7 @@ public class KingdomNpcManager {
         if (!kingdom.hasCitizenSpace()) {
             player.sendSystemMessage(Component.literal(
                     "§c[Reino] Limite de cidadaos atingido (" + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens()
-                            + "). Construa Casas (house_nv1) ou evolua a Era do Castelo!"
+                            + "). Construa Casas (casa_nv1) ou evolua a Era do Castelo!"
             ));
             return;
         }
@@ -1192,9 +1298,9 @@ public class KingdomNpcManager {
             }
         }
 
-        // 2. Fazendeiros
+        // 2. Fazendeiros (deposita no bau na frente da entrada da Fazenda)
         if (kingdom.farmersCount > 0) {
-            BlockPos farmPos = kingdom.getFarmPos();
+            BlockPos farmPos = CastleStructureBuilder.getFarmFrontChestPos(kingdom);
             List<Integer> farmerLevels = collectWorkerLevels(overworld, kingdom, ROLE_FARMER_UNIT, kingdom.farmersCount);
             for (int lv : farmerLevels) {
                 depositNear(overworld, farmPos, new ItemStack(Items.WHEAT, lv + 1));
@@ -1216,9 +1322,9 @@ public class KingdomNpcManager {
             }
         }
 
-        // 3. Madeireiros
+        // 3. Madeireiros (deposita no bau na frente da entrada da Carpintaria)
         if (kingdom.lumberjacksCount > 0) {
-            BlockPos carpPos = kingdom.getCarpenterPos();
+            BlockPos carpPos = CastleStructureBuilder.getCarpenterFrontChestPos(kingdom);
             List<Integer> lumberLevels = collectWorkerLevels(overworld, kingdom, ROLE_LUMBERJACK_UNIT, kingdom.lumberjacksCount);
             for (int lv : lumberLevels) {
                 int logs = switch (lv) {
@@ -1454,7 +1560,7 @@ public class KingdomNpcManager {
             // Fazendeiros e Madeireiros permanecem perto de seus setores
             if (ROLE_FARMER_UNIT.equals(role) || ROLE_LUMBERJACK_UNIT.equals(role)) {
                 BlockPos home = ROLE_LUMBERJACK_UNIT.equals(role) ? kingdom.getCarpenterPos() : kingdom.getFarmPos();
-                if (mob.distanceToSqr(home.getX() + 0.5, home.getY(), home.getZ() + 0.5) > 12.0 * 12.0) {
+                if (mob.distanceToSqr(home.getX() + 0.5, home.getY(), home.getZ() + 0.5) > 14.0 * 14.0) {
                     int hy = findSafeStandingY(overworld, home.getX() + 1, home.getY(), home.getZ() + 1);
                     moveNpcStepToward(overworld, mob, home.getX() + 1.5, hy, home.getZ() + 1.5, 1.05);
                 }
@@ -1465,9 +1571,9 @@ public class KingdomNpcManager {
             if (ROLE_BUILDER_UNIT.equals(role)) {
                 BlockPos carp = kingdom.getCarpenterPos();
                 if (mob.getNavigation().isDone()
-                        && mob.distanceToSqr(carp.getX() - 0.5, carp.getY(), carp.getZ() + 0.5) > 10.0 * 10.0) {
-                    int cy = findSafeStandingY(overworld, carp.getX() - 1, carp.getY(), carp.getZ());
-                    moveNpcStepToward(overworld, mob, carp.getX() - 0.5, cy, carp.getZ() + 0.5, 1.05);
+                        && mob.distanceToSqr(carp.getX() - 0.5, carp.getY(), carp.getZ() + 0.5) > 12.0 * 12.0) {
+                    BlockPos carpFront = getCarpenterMasterPos(overworld, kingdom);
+                    moveNpcStepToward(overworld, mob, carpFront.getX() - 1.5, carpFront.getY(), carpFront.getZ() + 0.5, 1.05);
                 }
                 continue;
             }
