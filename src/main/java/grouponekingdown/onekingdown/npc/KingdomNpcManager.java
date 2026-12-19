@@ -46,6 +46,7 @@ public class KingdomNpcManager {
     public static final String TAG_STATUS = "onekingdown_status";
     public static final String TAG_BASE_NAME = "onekingdown_base_name";
     public static final String TAG_HEAL_COOLDOWN = "onekingdown_heal_cd";
+    public static final String TAG_EXTRA_MASTER = "onekingdown_extra_master";
 
     public static final String STATUS_IDLE = "IDLE";
     public static final String STATUS_GUARDING = "GUARDING";
@@ -108,6 +109,14 @@ public class KingdomNpcManager {
         return entity instanceof Mob mob ? mob : null;
     }
 
+    private static void applyNpcFacing(Entity entity, float yaw) {
+        entity.setYRot(yaw);
+        entity.setYHeadRot(yaw);
+        if (entity instanceof LivingEntity living) {
+            living.setYBodyRot(yaw);
+        }
+    }
+
     public static int findSafeStandingY(ServerLevel level, int x, int startY, int z) {
         for (int y = startY; y <= startY + 20; y++) {
             BlockPos feet = new BlockPos(x, y, z);
@@ -125,6 +134,47 @@ public class KingdomNpcManager {
         return startY + 1;
     }
 
+    /**
+     * Encontra uma posicao segura DENTRO da igreja (no piso interno, nunca no telhado).
+     */
+    public static BlockPos findSafeChurchInteriorPos(ServerLevel level, BlockPos center) {
+        int baseY = center.getY();
+        int[][] offsets = {
+                {0, 0}, {0, 1}, {0, -1}, {1, 0}, {-1, 0},
+                {1, 1}, {-1, 1}, {1, -1}, {-1, -1},
+                {0, 2}, {0, -2}, {2, 0}, {-2, 0}
+        };
+
+        for (int[] off : offsets) {
+            int x = center.getX() + off[0];
+            int z = center.getZ() + off[1];
+            level.getChunk(x >> 4, z >> 4);
+
+            for (int y = baseY; y <= baseY + 4; y++) {
+                BlockPos feet = new BlockPos(x, y, z);
+                BlockPos head = feet.above();
+                BlockPos floor = feet.below();
+
+                boolean hasFloor = !level.getBlockState(floor).getCollisionShape(level, floor).isEmpty();
+                boolean feetFree = level.getBlockState(feet).getCollisionShape(level, feet).isEmpty();
+                boolean headFree = level.getBlockState(head).getCollisionShape(level, head).isEmpty();
+
+                if (hasFloor && feetFree && headFree) {
+                    return feet;
+                }
+            }
+        }
+
+        return new BlockPos(center.getX(), baseY + 1, center.getZ());
+    }
+
+    public static BlockPos getPlayerSpawnInFrontOfKing(ServerLevel level, KingdomData.Kingdom kingdom) {
+        int spawnX = kingdom.centerX;
+        int spawnZ = kingdom.centerZ + 1; // Rei fica em centerZ - 1; 2 blocos a frente = centerZ + 1
+        int spawnY = findSafeStandingY(level, spawnX, kingdom.centerY, spawnZ);
+        return new BlockPos(spawnX, spawnY, spawnZ);
+    }
+
     private static BlockPos getGuardLeaderPos(ServerLevel level, KingdomData.Kingdom kingdom) {
         BlockPos barracksPos = kingdom.getBarracksPos();
         int startWest = switch (kingdom.currentTier) {
@@ -133,7 +183,7 @@ public class KingdomNpcManager {
             default -> 12;
         };
         int groundY = barracksPos.getY() + 1;
-        int z = barracksPos.getZ() + 3;
+        int z = barracksPos.getZ(); // Centralizado na frente da entrada do Quartel (sem bau)
 
         // Avanca para Oeste (-X, em direcao ao Castelo) ate encontrar chao aberto (evita telhado)
         for (int offset = startWest; offset <= startWest + 8; offset++) {
@@ -327,9 +377,14 @@ public class KingdomNpcManager {
         int liveLumberjacks = 0;
         int liveBuilders = 0;
         int liveClerics = 0;
+        int liveExtraMasters = 0;
 
         for (Entity e : level.getEntities((Entity) null, searchBox, ent ->
                 ent.isAlive() && kingdom.ownerUuid.equals(ent.getPersistentData().getString(TAG_OWNER).orElse("")))) {
+            if (e.getPersistentData().getBoolean(TAG_EXTRA_MASTER).orElse(false)) {
+                liveExtraMasters++;
+                continue;
+            }
             String role = e.getPersistentData().getString(TAG_ROLE).orElse("");
             switch (role) {
                 case ROLE_GUARD_UNIT -> liveGuards++;
@@ -364,6 +419,10 @@ public class KingdomNpcManager {
         }
         if (kingdom.clericsCount != liveClerics) {
             kingdom.clericsCount = liveClerics;
+            changed = true;
+        }
+        if (kingdom.extraMastersCount != liveExtraMasters) {
+            kingdom.extraMastersCount = liveExtraMasters;
             changed = true;
         }
         return changed;
@@ -409,6 +468,10 @@ public class KingdomNpcManager {
                 living.setHealth(living.getMaxHealth());
             }
 
+            if (e.getPersistentData().getBoolean(TAG_EXTRA_MASTER).orElse(false)) {
+                continue; // Mestre de estrutura extra construida pelo [G]: mantem no lugar
+            }
+
             String role = e.getPersistentData().getString(TAG_ROLE).orElse("");
             switch (role) {
                 case ROLE_KING -> {
@@ -418,6 +481,7 @@ public class KingdomNpcManager {
                     }
                     hasKing = true;
                     e.teleportTo(kingdom.centerX + 0.5, kingY, kingdom.centerZ - 1.0);
+                    applyNpcFacing(e, 0.0f);
                 }
                 case ROLE_GUARD_LEADER -> {
                     if (hasGuardLeader) {
@@ -426,6 +490,7 @@ public class KingdomNpcManager {
                     }
                     hasGuardLeader = true;
                     e.teleportTo(guardLeaderPos.getX() + 0.5, guardLeaderY, guardLeaderPos.getZ() + 0.5);
+                    applyNpcFacing(e, 90.0f); // Olha para Oeste (-X, Castelo)
                 }
                 case ROLE_MINE_MASTER -> {
                     if (hasMineMaster) {
@@ -434,6 +499,7 @@ public class KingdomNpcManager {
                     }
                     hasMineMaster = true;
                     e.teleportTo(mineMasterPos.getX() + 0.5, mineMasterY, mineMasterPos.getZ() + 0.5);
+                    applyNpcFacing(e, -90.0f); // Olha para Leste (+X, Castelo)
                 }
                 case ROLE_FARM_MASTER -> {
                     if (hasFarmMaster) {
@@ -442,6 +508,7 @@ public class KingdomNpcManager {
                     }
                     hasFarmMaster = true;
                     e.teleportTo(farmMasterPos.getX() + 0.5, farmMasterY, farmMasterPos.getZ() + 0.5);
+                    applyNpcFacing(e, 0.0f); // Olha para Sul (+Z, Castelo)
                 }
                 case ROLE_CARPENTER_MASTER -> {
                     if (hasCarpenterMaster) {
@@ -450,6 +517,7 @@ public class KingdomNpcManager {
                     }
                     hasCarpenterMaster = true;
                     e.teleportTo(carpenterMasterPos.getX() + 0.5, carpenterMasterY, carpenterMasterPos.getZ() + 0.5);
+                    applyNpcFacing(e, 180.0f); // Girado 180 graus: olha para Norte (-Z, Castelo)
                 }
                 case ROLE_CLERIC_MASTER -> {
                     if (!kingdom.hasChurch || hasClericMaster) {
@@ -458,6 +526,7 @@ public class KingdomNpcManager {
                     }
                     hasClericMaster = true;
                     e.teleportTo(churchPos.getX() + 0.5, churchY, churchPos.getZ() + 0.5);
+                    applyNpcFacing(e, 0.0f);
                 }
                 case ROLE_BUILDER_UNIT -> {
                     if (hasBuilder) {
@@ -507,32 +576,32 @@ public class KingdomNpcManager {
 
         if (!hasKing) {
             spawnStationaryNpc(level, kingdom, ROLE_KING, "§6§lRei de " + kingdom.ownerName,
-                    kingdom.centerX + 0.5, kingY, kingdom.centerZ - 1.0, false);
+                    kingdom.centerX + 0.5, kingY, kingdom.centerZ - 1.0, false, 0.0f);
         }
 
         if (!hasGuardLeader) {
             spawnStationaryNpc(level, kingdom, ROLE_GUARD_LEADER, "§c§lLíder da Guarda",
-                    guardLeaderPos.getX() + 0.5, guardLeaderY, guardLeaderPos.getZ() + 0.5, true);
+                    guardLeaderPos.getX() + 0.5, guardLeaderY, guardLeaderPos.getZ() + 0.5, true, 90.0f);
         }
 
         if (!hasMineMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_MINE_MASTER, "§b§lMestre da Mina",
-                    mineMasterPos.getX() + 0.5, mineMasterY, mineMasterPos.getZ() + 0.5, true);
+                    mineMasterPos.getX() + 0.5, mineMasterY, mineMasterPos.getZ() + 0.5, true, -90.0f);
         }
 
         if (!hasFarmMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_FARM_MASTER, "§a§lMestre da Fazenda",
-                    farmMasterPos.getX() + 0.5, farmMasterY, farmMasterPos.getZ() + 0.5, true);
+                    farmMasterPos.getX() + 0.5, farmMasterY, farmMasterPos.getZ() + 0.5, true, 0.0f);
         }
 
         if (!hasCarpenterMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_CARPENTER_MASTER, "§6§lMestre Carpinteiro",
-                    carpenterMasterPos.getX() + 0.5, carpenterMasterY, carpenterMasterPos.getZ() + 0.5, true);
+                    carpenterMasterPos.getX() + 0.5, carpenterMasterY, carpenterMasterPos.getZ() + 0.5, true, 180.0f);
         }
 
         if (kingdom.hasChurch && !hasClericMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_CLERIC_MASTER, "§d§lMestre Clérigo",
-                    churchPos.getX() + 0.5, churchY, churchPos.getZ() + 0.5, true);
+                    churchPos.getX() + 0.5, churchY, churchPos.getZ() + 0.5, true, 0.0f);
         }
 
         if (!hasBuilder) {
@@ -558,6 +627,29 @@ public class KingdomNpcManager {
         for (int i = currentClerics; i < kingdom.clericsCount; i++) {
             spawnLeveledCleric(level, kingdom, 1);
         }
+    }
+
+    public static void spawnExtraStructureMaster(ServerLevel level, KingdomData.Kingdom kingdom,
+                                                 String role, String name, BlockPos pos, float facingYaw) {
+        Mob npc = createMob(level, "villager");
+        if (npc == null) return;
+
+        int safeY = findSafeStandingY(level, pos.getX(), pos.getY(), pos.getZ());
+        npc.setPos(pos.getX() + 0.5, safeY, pos.getZ() + 0.5);
+        applyNpcFacing(npc, facingYaw);
+        npc.setCustomName(Component.literal(name));
+        npc.setCustomNameVisible(true);
+        npc.setNoAi(true);
+        npc.setPersistenceRequired();
+
+        CompoundTag tag = npc.getPersistentData();
+        tag.putString(TAG_ROLE, role);
+        tag.putString(TAG_OWNER, kingdom.ownerUuid);
+        tag.putBoolean(TAG_PROTECTED, true);
+        tag.putBoolean(TAG_EXTRA_MASTER, true);
+
+        level.addFreshEntity(npc);
+        kingdom.extraMastersCount++;
     }
 
     public static Mob getOrSpawnBuilder(ServerLevel level, KingdomData.Kingdom kingdom) {
@@ -601,13 +693,15 @@ public class KingdomNpcManager {
     }
 
     private static void spawnStationaryNpc(ServerLevel level, KingdomData.Kingdom kingdom,
-                                           String role, String name, double x, double y, double z, boolean protectedNpc) {
+                                           String role, String name, double x, double y, double z,
+                                           boolean protectedNpc, float facingYaw) {
         Mob npc = ROLE_KING.equals(role)
                 ? ModEntities.KINGDOM_KING.get().create(level, EntitySpawnReason.COMMAND)
                 : createMob(level, "villager");
         if (npc == null) return;
 
         npc.setPos(x, y, z);
+        applyNpcFacing(npc, facingYaw);
         npc.setCustomName(Component.literal(name));
         npc.setCustomNameVisible(true);
         npc.setNoAi(true);
@@ -966,7 +1060,7 @@ public class KingdomNpcManager {
             }
             case "CLERIC" -> {
                 if (!kingdom.hasChurch) {
-                    player.sendSystemMessage(Component.literal("§c[Igreja] Construa a Igreja Nv.2 primeiro para liberar os Clerigos!"));
+                    player.sendSystemMessage(Component.literal("§c[Igreja] Construa a Igreja primeiro para liberar os Clerigos!"));
                     return;
                 }
                 if (!payLeveledUnitCost(player, "Igreja", clampedLevel)) return;
@@ -1244,7 +1338,7 @@ public class KingdomNpcManager {
             }
             case "clerigo" -> {
                 if (!kingdom.hasChurch) {
-                    player.sendSystemMessage(Component.literal("§c[Igreja] Construa a Igreja Nv.2 primeiro para liberar os Clerigos!"));
+                    player.sendSystemMessage(Component.literal("§c[Igreja] Construa a Igreja primeiro para liberar os Clerigos!"));
                     return;
                 }
                 if (!payLeveledUnitCost(player, "Igreja", 1)) return;

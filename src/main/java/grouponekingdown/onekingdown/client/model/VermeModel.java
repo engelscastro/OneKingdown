@@ -100,6 +100,8 @@ public class VermeModel extends EntityModel<LivingEntityRenderState> {
     @Override
     public void setupAnim(LivingEntityRenderState state) {
         super.setupAnim(state);
+        this.root().yRot = Mth.PI; // gira o modelo inteiro 180 graus
+
         // Movimento suave de rastejar
         this.body.yRot = Mth.cos(state.walkAnimationPos * 0.8F) * 0.15F * state.walkAnimationSpeed;
     }

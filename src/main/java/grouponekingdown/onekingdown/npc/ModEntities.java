@@ -60,6 +60,11 @@ public class ModEntities {
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "escorpiao_drow")
     );
 
+    public static final ResourceKey<EntityType<?>> TAPETE_VOADOR_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "tapete_voador")
+    );
+
     public static final DeferredHolder<EntityType<?>, EntityType<KingdomGuardEntity>> KINGDOM_GUARD =
             ENTITY_TYPES.register("kingdom_guard", () -> EntityType.Builder
                     .of(KingdomGuardEntity::new, MobCategory.CREATURE)
@@ -123,6 +128,13 @@ public class ModEntities {
                     .clientTrackingRange(8)
                     .build(ESCORPIAO_DROW_KEY));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<TapeteVoadorEntity>> TAPETE_VOADOR =
+            ENTITY_TYPES.register("tapete_voador", () -> EntityType.Builder
+                    .of(TapeteVoadorEntity::new, MobCategory.MISC)
+                    .sized(1.1F, 0.5F)
+                    .clientTrackingRange(10)
+                    .build(TAPETE_VOADOR_KEY));
+
     public static void registerAttributes(EntityAttributeCreationEvent event) {
         event.put(KINGDOM_GUARD.get(), KingdomGuardEntity.createAttributes().build());
         event.put(KINGDOM_KING.get(), KingdomNpcEntity.createAttributes().build());
@@ -133,5 +145,6 @@ public class ModEntities {
         event.put(DROW_2.get(), OrcInvasionMob.createDrowAttributes().build());
         event.put(DROW_3.get(), OrcInvasionMob.createDrowAttributes().build());
         event.put(ESCORPIAO_DROW.get(), OrcInvasionMob.createEscorpiaoAttributes().build());
+        event.put(TAPETE_VOADOR.get(), TapeteVoadorEntity.createAttributes().build());
     }
 }

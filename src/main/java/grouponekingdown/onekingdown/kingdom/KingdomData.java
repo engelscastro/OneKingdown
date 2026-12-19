@@ -109,6 +109,8 @@ public class KingdomData {
         public int buildersCount = 1;
         public int clericsCount = 0;
         public int bonusCitizens = 0; // +5 por cada house_nv1.nbt construida
+        public int extraMastersCount = 0;
+
 
         // Posicao da Igreja (igreja_nv2.nbt) quando construida pelo General
         public boolean hasChurch = false;
@@ -250,7 +252,7 @@ public class KingdomData {
 
         // Limite global de cidadaos (Guardas + Mineiros + Fazendeiros + Madeireiros + Clerigos)
         public int getTotalCitizens() {
-            return guardsCount + minersCount + farmersCount + lumberjacksCount + clericsCount;
+            return guardsCount + minersCount + farmersCount + lumberjacksCount + clericsCount + extraMastersCount;
         }
 
         public int getMaxCitizens() {

@@ -6,6 +6,7 @@ import grouponekingdown.onekingdown.kingdom.KingdomData;
 import grouponekingdown.onekingdown.kingdom.KingdomManager;
 import grouponekingdown.onekingdown.kingdom.KingdomNpcManager;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Vec3i;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -50,6 +51,50 @@ public class ProgressiveStructureBuilder {
         return false;
     }
 
+    /**
+     * Direcao nativa para onde a frente do .nbt aponta quando colocado com Rotation.NONE.
+     */
+    private static Direction getNativeFront(BuildableStructure structure) {
+        return switch (structure) {
+            case FARM_NV1, FARM_NV2, FARM_NV3,
+                 MINA_NV1, MINA_NV2, MINA_NV3,
+                 CARPENTER_NV1, CARPENTER_NV2, CARPENTER_NV3,
+                 HOUSE_NV1,
+                 IGREJA_NV1, IGREJA_NV2 -> Direction.NORTH;
+            default -> Direction.SOUTH;
+        };
+    }
+
+    private static int dirIndex(Direction dir) {
+        return switch (dir) {
+            case SOUTH -> 0;
+            case WEST -> 1;
+            case NORTH -> 2;
+            case EAST -> 3;
+            default -> 0;
+        };
+    }
+
+    private static float directionToYaw(Direction dir) {
+        return switch (dir) {
+            case SOUTH -> 0.0f;
+            case WEST -> 90.0f;
+            case NORTH -> 180.0f;
+            case EAST -> -90.0f;
+            default -> 0.0f;
+        };
+    }
+
+    private static Rotation rotationBetween(Direction from, Direction to) {
+        int steps = Math.floorMod(dirIndex(to) - dirIndex(from), 4);
+        return switch (steps) {
+            case 1 -> Rotation.CLOCKWISE_90;
+            case 2 -> Rotation.CLOCKWISE_180;
+            case 3 -> Rotation.COUNTERCLOCKWISE_90;
+            default -> Rotation.NONE;
+        };
+    }
+
     public static boolean startConstruction(ServerLevel level, KingdomData.Kingdom kingdom, BuildableStructure structure,
                                             BlockPos center, Rotation rotation, ServerPlayer player) {
         Mob builderNpc = KingdomNpcManager.getOrSpawnBuilder(level, kingdom);
@@ -65,6 +110,7 @@ public class ProgressiveStructureBuilder {
             double blocksPerTick = Math.max(1.0, (double) placements.size() / totalTicks);
 
             ACTIVE_JOBS.add(ConstructionJob.forWall(
+                    structure,
                     placements,
                     kingdom,
                     structure.displayName,
@@ -90,17 +136,25 @@ public class ProgressiveStructureBuilder {
                 adjustedCenter.getZ() - (size.getZ() / 2)
         );
 
+        // Sempre orienta a frente da estrutura diretamente para o jogador
+        Direction desiredFront = player.getDirection().getOpposite();
+        Direction nativeFront = getNativeFront(structure);
+        Rotation effectiveRotation = rotationBetween(nativeFront, desiredFront);
+
         int totalLayers = Math.max(1, size.getY());
         int totalTicks = Math.max(20, structure.buildTimeSeconds * 20);
         double ticksPerLayer = (double) totalTicks / totalLayers;
 
         ACTIVE_JOBS.add(ConstructionJob.forNbt(
+                structure,
                 structure.nbtName,
                 template,
                 size,
+                center,
                 adjustedCenter,
                 placeOrigin,
-                rotation,
+                effectiveRotation,
+                desiredFront,
                 kingdom,
                 structure.displayName,
                 player.getUUID(),
@@ -247,28 +301,113 @@ public class ProgressiveStructureBuilder {
         return job.nextLayer >= job.size.getY();
     }
 
+    private static void placeFrontChest(ServerLevel level, BlockPos pos) {
+        level.getChunk(pos.getX() >> 4, pos.getZ() >> 4);
+        int safeY = KingdomNpcManager.findSafeStandingY(level, pos.getX(), pos.getY() - 2, pos.getZ());
+        BlockPos chestPos = new BlockPos(pos.getX(), safeY, pos.getZ());
+        level.setBlock(chestPos.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+        level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), Block.UPDATE_ALL);
+    }
+
+    private static BlockPos offsetFrontSide(BlockPos center, Direction front, int forward, int rightSide) {
+        Direction right = front.getClockWise();
+        return new BlockPos(
+                center.getX() + front.getStepX() * forward + right.getStepX() * rightSide,
+                center.getY() + 1,
+                center.getZ() + front.getStepZ() * forward + right.getStepZ() * rightSide
+        );
+    }
+
     private static void onJobCompleted(ServerLevel level, ConstructionJob job, Mob builderNpc) {
-        if (!job.isWallJob && ("torre_vigia_nv2".equalsIgnoreCase(job.nbtName)
-                || "torre_vigia_nv2.nbt".equalsIgnoreCase(job.nbtName))) {
-            emitWatchtowerLight(level, job.targetCenter, 25);
-        }
+        ServerPlayer player = level.getServer().getPlayerList().getPlayer(job.ownerPlayerUuid);
+        boolean churchCompleted = false;
 
-        boolean churchCompleted = !job.isWallJob && ("igreja_nv2".equalsIgnoreCase(job.nbtName)
-                || "igreja_nv2.nbt".equalsIgnoreCase(job.nbtName));
+        if (!job.isWallJob && job.structure != null) {
+            if (job.structure == BuildableStructure.TORRE_VIGIA_NV2) {
+                emitWatchtowerLight(level, job.surfaceCenter, 25);
+            }
 
-        if (churchCompleted) {
             KingdomManager manager = KingdomManager.get();
             if (manager != null) {
-                manager.getKingdomByPlayer(job.ownerPlayerUuid).ifPresent(kingdom -> {
-                    int frontX = job.targetCenter.getX();
+                Optional<KingdomData.Kingdom> kingdomOpt = manager.getKingdomByPlayer(job.ownerPlayerUuid);
+                if (kingdomOpt.isPresent()) {
+                    KingdomData.Kingdom kingdom = kingdomOpt.get();
+                    BlockPos center = job.surfaceCenter;
                     int halfMax = Math.max(job.size.getX(), job.size.getZ()) / 2;
-                    int frontZ = job.targetCenter.getZ() + halfMax + 2;
-                    int frontY = KingdomNpcManager.findSafeStandingY(level, frontX, job.targetCenter.getY() - 2, frontZ);
+                    Direction front = job.frontDirection;
+                    float npcYaw = directionToYaw(front);
+                    boolean modified = false;
 
-                    kingdom.setChurchPos(new BlockPos(frontX, frontY, frontZ));
-                    manager.saveToDisk();
-                    KingdomNpcManager.syncKingdomNpcs(level, kingdom);
-                });
+                    switch (job.structure) {
+                        case MINA_NV1, MINA_NV2, MINA_NV3 -> {
+                            int above = (job.structure == BuildableStructure.MINA_NV1) ? 4
+                                    : (job.structure == BuildableStructure.MINA_NV2 ? 5 : 6);
+                            int frontOffset = (job.structure == BuildableStructure.MINA_NV1) ? 8
+                                    : (job.structure == BuildableStructure.MINA_NV2 ? 11 : 13);
+
+                            // Escava a mina na mesma orientacao em que foi construida (de frente para o player)
+                            CastleStructureBuilder.tryPlaceMineNbt(level, job.structure.nbtName, center, job.rotation, above);
+                            CastleStructureBuilder.removeChestsInArea(level, center, 16, 24);
+
+                            BlockPos chestPos = offsetFrontSide(center, front, frontOffset, -3);
+                            placeFrontChest(level, chestPos);
+
+                            BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
+                            KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
+                                    KingdomNpcManager.ROLE_MINE_MASTER, "§b§lMestre da Mina", masterPos, npcYaw);
+                            modified = true;
+                        }
+                        case FARM_NV1, FARM_NV2, FARM_NV3, FARM_NV4, FARM_NV5 -> {
+                            int frontOffset = (job.structure == BuildableStructure.FARM_NV1) ? 8
+                                    : (job.structure == BuildableStructure.FARM_NV2 ? 10 : 12);
+                            CastleStructureBuilder.removeChestsInArea(level, center, halfMax + 4, 2);
+
+                            BlockPos chestPos = offsetFrontSide(center, front, frontOffset, -3);
+                            placeFrontChest(level, chestPos);
+
+                            BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
+                            KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
+                                    KingdomNpcManager.ROLE_FARM_MASTER, "§a§lMestre da Fazenda", masterPos, npcYaw);
+                            modified = true;
+                        }
+                        case CARPENTER_NV1, CARPENTER_NV2, CARPENTER_NV3 -> {
+                            int frontOffset = (job.structure == BuildableStructure.CARPENTER_NV1) ? 8
+                                    : (job.structure == BuildableStructure.CARPENTER_NV2 ? 10 : 12);
+                            CastleStructureBuilder.removeChestsInArea(level, center, halfMax + 4, 2);
+
+                            BlockPos chestPos = offsetFrontSide(center, front, frontOffset, -3);
+                            placeFrontChest(level, chestPos);
+
+                            BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
+                            KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
+                                    KingdomNpcManager.ROLE_CARPENTER_MASTER, "§6§lMestre Carpinteiro", masterPos, npcYaw);
+                            modified = true;
+                        }
+                        case IGREJA_NV1, IGREJA_NV2 -> {
+                            // Mestre Clerigo nasce dentro da igreja, olhando para a porta
+                            BlockPos insidePos = KingdomNpcManager.findSafeChurchInteriorPos(level, center);
+
+                            if (!kingdom.hasChurch) {
+                                kingdom.hasChurch = true;
+                                kingdom.setChurchPos(insidePos);
+                                KingdomNpcManager.syncKingdomNpcs(level, kingdom);
+                            } else {
+                                KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
+                                        KingdomNpcManager.ROLE_CLERIC_MASTER, "§d§lMestre Clérigo", insidePos, npcYaw);
+                            }
+                            churchCompleted = true;
+                            modified = true;
+                        }
+                        default -> {}
+                    }
+
+                    if (modified) {
+                        manager.saveToDisk();
+                        if (player != null) {
+                            manager.sendHudSnapshot(level, player, kingdom);
+                        }
+                    }
+                }
             }
         }
 
@@ -279,7 +418,6 @@ public class ProgressiveStructureBuilder {
             KingdomNpcManager.moveNpcStepToward(level, builderNpc, homeX + 0.5, homeY, homeZ + 0.5, 1.10);
         }
 
-        ServerPlayer player = level.getServer().getPlayerList().getPlayer(job.ownerPlayerUuid);
         if (player != null) {
             player.sendSystemMessage(Component.literal(
                     "§a[Construtor] Obra de §e" + job.displayName + "§a concluida!"
@@ -724,13 +862,16 @@ public class ProgressiveStructureBuilder {
     }
 
     private static class ConstructionJob {
+        final BuildableStructure structure;
         final boolean isWallJob;
         final String nbtName;
         final StructureTemplate template;
         final Vec3i size;
+        final BlockPos surfaceCenter;
         final BlockPos targetCenter;
         final BlockPos placeOrigin;
         final Rotation rotation;
+        final Direction frontDirection;
         final List<BlockPlacement> wallPlacements;
         final String kingdomOwnerUuid;
         final int kingdomCenterX;
@@ -748,18 +889,22 @@ public class ProgressiveStructureBuilder {
         int nextLayer = 0;
         int nextBlockIndex = 0;
 
-        private ConstructionJob(boolean isWallJob, String nbtName, StructureTemplate template, Vec3i size,
+        private ConstructionJob(BuildableStructure structure, boolean isWallJob, String nbtName,
+                                StructureTemplate template, Vec3i size, BlockPos surfaceCenter,
                                 BlockPos targetCenter, BlockPos placeOrigin, Rotation rotation,
-                                List<BlockPlacement> wallPlacements, KingdomData.Kingdom kingdom,
-                                String displayName, UUID ownerPlayerUuid, UUID builderNpcUuid,
-                                double ticksPerLayer, double blocksPerTick) {
+                                Direction frontDirection, List<BlockPlacement> wallPlacements,
+                                KingdomData.Kingdom kingdom, String displayName, UUID ownerPlayerUuid,
+                                UUID builderNpcUuid, double ticksPerLayer, double blocksPerTick) {
+            this.structure = structure;
             this.isWallJob = isWallJob;
             this.nbtName = nbtName;
             this.template = template;
             this.size = size;
+            this.surfaceCenter = surfaceCenter;
             this.targetCenter = targetCenter;
             this.placeOrigin = placeOrigin;
             this.rotation = rotation;
+            this.frontDirection = frontDirection;
             this.wallPlacements = wallPlacements;
             this.kingdomOwnerUuid = kingdom.ownerUuid;
             this.kingdomCenterX = kingdom.centerX;
@@ -772,19 +917,22 @@ public class ProgressiveStructureBuilder {
             this.blocksPerTick = blocksPerTick;
         }
 
-        static ConstructionJob forNbt(String nbtName, StructureTemplate template, Vec3i size,
-                                      BlockPos targetCenter, BlockPos placeOrigin, Rotation rotation,
+        static ConstructionJob forNbt(BuildableStructure structure, String nbtName, StructureTemplate template,
+                                      Vec3i size, BlockPos surfaceCenter, BlockPos targetCenter,
+                                      BlockPos placeOrigin, Rotation rotation, Direction frontDirection,
                                       KingdomData.Kingdom kingdom, String displayName, UUID ownerPlayerUuid,
                                       UUID builderNpcUuid, double ticksPerLayer) {
-            return new ConstructionJob(false, nbtName, template, size, targetCenter, placeOrigin, rotation,
-                    List.of(), kingdom, displayName, ownerPlayerUuid, builderNpcUuid, ticksPerLayer, 0.0);
+            return new ConstructionJob(structure, false, nbtName, template, size, surfaceCenter, targetCenter,
+                    placeOrigin, rotation, frontDirection, List.of(), kingdom, displayName, ownerPlayerUuid,
+                    builderNpcUuid, ticksPerLayer, 0.0);
         }
 
-        static ConstructionJob forWall(List<BlockPlacement> placements, KingdomData.Kingdom kingdom,
-                                       String displayName, UUID ownerPlayerUuid, UUID builderNpcUuid,
-                                       double blocksPerTick) {
-            return new ConstructionJob(true, "", null, Vec3i.ZERO, BlockPos.ZERO, BlockPos.ZERO, Rotation.NONE,
-                    placements, kingdom, displayName, ownerPlayerUuid, builderNpcUuid, 0.0, blocksPerTick);
+        static ConstructionJob forWall(BuildableStructure structure, List<BlockPlacement> placements,
+                                       KingdomData.Kingdom kingdom, String displayName, UUID ownerPlayerUuid,
+                                       UUID builderNpcUuid, double blocksPerTick) {
+            return new ConstructionJob(structure, true, "", null, Vec3i.ZERO, BlockPos.ZERO, BlockPos.ZERO,
+                    BlockPos.ZERO, Rotation.NONE, Direction.SOUTH, placements, kingdom, displayName, ownerPlayerUuid,
+                    builderNpcUuid, 0.0, blocksPerTick);
         }
     }
 }

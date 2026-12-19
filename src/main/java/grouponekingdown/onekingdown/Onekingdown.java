@@ -9,10 +9,12 @@ import grouponekingdown.onekingdown.client.model.DrowModel;
 import grouponekingdown.onekingdown.client.model.EscorpiaoDrowModel;
 import grouponekingdown.onekingdown.client.model.FeraDoPantanoModel;
 import grouponekingdown.onekingdown.client.model.OrcNv1Model;
+import grouponekingdown.onekingdown.client.model.TapeteVoadorModel;
 import grouponekingdown.onekingdown.client.model.VermeModel;
 import grouponekingdown.onekingdown.client.renderer.KingdomGuardRenderer;
 import grouponekingdown.onekingdown.client.renderer.KingdomHumanoidRenderer;
 import grouponekingdown.onekingdown.client.renderer.SimpleMobRenderer;
+import grouponekingdown.onekingdown.client.renderer.TapeteVoadorRenderer;
 import grouponekingdown.onekingdown.invasion.InvasionCommand;
 import grouponekingdown.onekingdown.invasion.InvasionManager;
 import grouponekingdown.onekingdown.kingdom.KingdomEvents;
@@ -149,6 +151,7 @@ public class Onekingdown {
             event.registerLayerDefinition(VermeModel.LAYER_LOCATION, VermeModel::createBodyLayer);
             event.registerLayerDefinition(DrowModel.LAYER_LOCATION, DrowModel::createBodyLayer);
             event.registerLayerDefinition(EscorpiaoDrowModel.LAYER_LOCATION, EscorpiaoDrowModel::createBodyLayer);
+            event.registerLayerDefinition(TapeteVoadorModel.LAYER_LOCATION, TapeteVoadorModel::createBodyLayer);
         }
 
         @SubscribeEvent
@@ -185,6 +188,8 @@ public class Onekingdown {
             event.registerEntityRenderer(ModEntities.ESCORPIAO_DROW.get(), ctx ->
                     new SimpleMobRenderer<>(ctx, new EscorpiaoDrowModel(ctx.bakeLayer(EscorpiaoDrowModel.LAYER_LOCATION)),
                             0.9F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/escorpiao_drown.png")));
+
+            event.registerEntityRenderer(ModEntities.TAPETE_VOADOR.get(), TapeteVoadorRenderer::new);
         }
 
         @SubscribeEvent

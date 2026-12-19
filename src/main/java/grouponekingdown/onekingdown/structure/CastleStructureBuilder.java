@@ -653,13 +653,14 @@ public class CastleStructureBuilder {
     }
 
     private static Rotation getBarracksRotationForTier(int tier) {
-        // Quartel fica a Leste do Castelo: ajuste se a entrada precisar girar para Oeste (-X)
+        // Gira a entrada de Norte (-Z) para Oeste (-X, mesma direcao do Lider da Guarda)
         return switch (tier) {
-            case 1 -> Rotation.NONE;
-            case 2 -> Rotation.NONE;
-            default -> Rotation.NONE;
+            case 1 -> Rotation.COUNTERCLOCKWISE_90;
+            case 2 -> Rotation.COUNTERCLOCKWISE_90;
+            default -> Rotation.COUNTERCLOCKWISE_90;
         };
     }
+
 
     private static int getBarracksYOffsetForTier(int tier) {
         return switch (tier) {
@@ -706,11 +707,11 @@ public class CastleStructureBuilder {
     }
 
     private static Rotation getFarmRotationForTier(int tier) {
-        // Ajuste por nivel se alguma entrada nao ficar virada para o Sul (+Z, Castelo)
+        // Girada 180 graus para ficar de frente para o Sul (+Z, Castelo)
         return switch (tier) {
-            case 1 -> Rotation.NONE;
-            case 2 -> Rotation.NONE;
-            default -> Rotation.NONE;
+            case 1 -> Rotation.CLOCKWISE_180;
+            case 2 -> Rotation.CLOCKWISE_180;
+            default -> Rotation.CLOCKWISE_180;
         };
     }
 
@@ -751,8 +752,8 @@ public class CastleStructureBuilder {
         return tryPlaceNbtWithSize(level, name, center, Rotation.NONE) != null;
     }
 
-    private static Vec3i tryPlaceMineNbt(ServerLevel level, String name, BlockPos surfaceCenter,
-                                         Rotation rotation, int blocksAboveSurface) {
+    public static Vec3i tryPlaceMineNbt(ServerLevel level, String name, BlockPos surfaceCenter,
+                                        Rotation rotation, int blocksAboveSurface) {
         Identifier structureId = Identifier.fromNamespaceAndPath(Onekingdown.MODID, name);
         Optional<StructureTemplate> templateOpt = level.getStructureTemplateManager().get(structureId);
         if (templateOpt.isEmpty()) {
@@ -961,7 +962,7 @@ public class CastleStructureBuilder {
         return chestPos;
     }
 
-    private static void removeChestsInArea(ServerLevel level, BlockPos center, int radius, int depth) {
+    public static void removeChestsInArea(ServerLevel level, BlockPos center, int radius, int depth) {
         BlockPos min = center.offset(-radius, -depth, -radius);
         BlockPos max = center.offset(radius, 35, radius);
 
