@@ -190,6 +190,22 @@ public class Onekingdown {
                             0.9F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/escorpiao_drown.png")));
 
             event.registerEntityRenderer(ModEntities.TAPETE_VOADOR.get(), TapeteVoadorRenderer::new);
+
+            // Renderizadores dos 5 Herois das Divindades (skins 64x64)
+            event.registerEntityRenderer(ModEntities.HERO_MYSTRA.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/hero_mystra.png")));
+
+            event.registerEntityRenderer(ModEntities.HERO_KELEMVOR.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/hero_kelemvor.png")));
+
+            event.registerEntityRenderer(ModEntities.HERO_SILVANUS.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/hero_silvanus.png")));
+
+            event.registerEntityRenderer(ModEntities.HERO_TEMPUS.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/hero_tempus.png")));
+
+            event.registerEntityRenderer(ModEntities.HERO_TORM.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/hero_torm.png")));
         }
 
         @SubscribeEvent

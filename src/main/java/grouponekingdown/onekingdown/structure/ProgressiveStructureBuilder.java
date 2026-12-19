@@ -99,6 +99,7 @@ public class ProgressiveStructureBuilder {
                                             BlockPos center, Rotation rotation, ServerPlayer player) {
         Mob builderNpc = KingdomNpcManager.getOrSpawnBuilder(level, kingdom);
         UUID builderNpcUuid = builderNpc != null ? builderNpc.getUUID() : null;
+        double speedMult = kingdom.getDeity().getBuilderSpeedMultiplier(kingdom.currentTier);
 
         if (structure.perimeterWall) {
             List<BlockPlacement> placements = (structure == BuildableStructure.WOOD_WALL)
@@ -106,7 +107,7 @@ public class ProgressiveStructureBuilder {
                     : generateCityWallPlacements(level, kingdom);
             if (placements.isEmpty()) return false;
 
-            int totalTicks = Math.max(40, structure.buildTimeSeconds * 20);
+            int totalTicks = Math.max(40, (int) Math.round((structure.buildTimeSeconds * 20) / speedMult));
             double blocksPerTick = Math.max(1.0, (double) placements.size() / totalTicks);
 
             ACTIVE_JOBS.add(ConstructionJob.forWall(
@@ -142,7 +143,7 @@ public class ProgressiveStructureBuilder {
         Rotation effectiveRotation = rotationBetween(nativeFront, desiredFront);
 
         int totalLayers = Math.max(1, size.getY());
-        int totalTicks = Math.max(20, structure.buildTimeSeconds * 20);
+        int totalTicks = Math.max(20, (int) Math.round((structure.buildTimeSeconds * 20) / speedMult));
         double ticksPerLayer = (double) totalTicks / totalLayers;
 
         ACTIVE_JOBS.add(ConstructionJob.forNbt(

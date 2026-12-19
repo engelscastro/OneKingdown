@@ -1,6 +1,7 @@
 package grouponekingdown.onekingdown.npc;
 
 import grouponekingdown.onekingdown.Onekingdown;
+import grouponekingdown.onekingdown.kingdom.KingdomDeity;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -63,6 +64,31 @@ public class ModEntities {
     public static final ResourceKey<EntityType<?>> TAPETE_VOADOR_KEY = ResourceKey.create(
             Registries.ENTITY_TYPE,
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "tapete_voador")
+    );
+
+    public static final ResourceKey<EntityType<?>> HERO_MYSTRA_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "hero_mystra")
+    );
+
+    public static final ResourceKey<EntityType<?>> HERO_KELEMVOR_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "hero_kelemvor")
+    );
+
+    public static final ResourceKey<EntityType<?>> HERO_SILVANUS_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "hero_silvanus")
+    );
+
+    public static final ResourceKey<EntityType<?>> HERO_TEMPUS_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "hero_tempus")
+    );
+
+    public static final ResourceKey<EntityType<?>> HERO_TORM_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "hero_torm")
     );
 
     public static final DeferredHolder<EntityType<?>, EntityType<KingdomGuardEntity>> KINGDOM_GUARD =
@@ -135,6 +161,51 @@ public class ModEntities {
                     .clientTrackingRange(10)
                     .build(TAPETE_VOADOR_KEY));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<DeityHeroEntity>> HERO_MYSTRA =
+            ENTITY_TYPES.register("hero_mystra", () -> EntityType.Builder
+                    .of(DeityHeroEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.85F)
+                    .clientTrackingRange(10)
+                    .build(HERO_MYSTRA_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<DeityHeroEntity>> HERO_KELEMVOR =
+            ENTITY_TYPES.register("hero_kelemvor", () -> EntityType.Builder
+                    .of(DeityHeroEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.85F)
+                    .clientTrackingRange(10)
+                    .build(HERO_KELEMVOR_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<DeityHeroEntity>> HERO_SILVANUS =
+            ENTITY_TYPES.register("hero_silvanus", () -> EntityType.Builder
+                    .of(DeityHeroEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.85F)
+                    .clientTrackingRange(10)
+                    .build(HERO_SILVANUS_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<DeityHeroEntity>> HERO_TEMPUS =
+            ENTITY_TYPES.register("hero_tempus", () -> EntityType.Builder
+                    .of(DeityHeroEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.85F)
+                    .clientTrackingRange(10)
+                    .build(HERO_TEMPUS_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<DeityHeroEntity>> HERO_TORM =
+            ENTITY_TYPES.register("hero_torm", () -> EntityType.Builder
+                    .of(DeityHeroEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.85F)
+                    .clientTrackingRange(10)
+                    .build(HERO_TORM_KEY));
+
+    public static EntityType<DeityHeroEntity> getHeroTypeForDeity(KingdomDeity deity) {
+        return switch (deity) {
+            case MYSTRA -> HERO_MYSTRA.get();
+            case KELEMVOR -> HERO_KELEMVOR.get();
+            case SILVANUS -> HERO_SILVANUS.get();
+            case TEMPUS -> HERO_TEMPUS.get();
+            case TORM -> HERO_TORM.get();
+        };
+    }
+
     public static void registerAttributes(EntityAttributeCreationEvent event) {
         event.put(KINGDOM_GUARD.get(), KingdomGuardEntity.createAttributes().build());
         event.put(KINGDOM_KING.get(), KingdomNpcEntity.createAttributes().build());
@@ -146,5 +217,10 @@ public class ModEntities {
         event.put(DROW_3.get(), OrcInvasionMob.createDrowAttributes().build());
         event.put(ESCORPIAO_DROW.get(), OrcInvasionMob.createEscorpiaoAttributes().build());
         event.put(TAPETE_VOADOR.get(), TapeteVoadorEntity.createAttributes().build());
+        event.put(HERO_MYSTRA.get(), DeityHeroEntity.createAttributes().build());
+        event.put(HERO_KELEMVOR.get(), DeityHeroEntity.createAttributes().build());
+        event.put(HERO_SILVANUS.get(), DeityHeroEntity.createAttributes().build());
+        event.put(HERO_TEMPUS.get(), DeityHeroEntity.createAttributes().build());
+        event.put(HERO_TORM.get(), DeityHeroEntity.createAttributes().build());
     }
 }

@@ -128,8 +128,12 @@ public record PlaceStructurePayload(
                 }
             }
 
-            int woodCost = structure.getWoodCost(tier);
-            int oreCost = structure.getOreCost(tier);
+            // Aplica descontos de Divindade (Mystra Era 2: -20% obras; Torm Era 2: -25% muralhas)
+            double deityDiscount = kingdom.getDeity().getStructureCostMultiplier(tier, structure.perimeterWall);
+            int baseWood = structure.getWoodCost(tier);
+            int baseOre = structure.getOreCost(tier);
+            int woodCost = baseWood > 0 ? Math.max(1, (int) Math.round(baseWood * deityDiscount)) : 0;
+            int oreCost = baseOre > 0 ? Math.max(1, (int) Math.round(baseOre * deityDiscount)) : 0;
 
             if (!player.isCreative()) {
                 int availWood = KingdomNpcManager.countHybridWood(overworld, player, kingdom);

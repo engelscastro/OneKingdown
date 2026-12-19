@@ -67,13 +67,11 @@ public class KingdomEvents {
         Optional<KingdomData.Kingdom> kingdomOpt = manager.findKingdomNear(spawnPos, KINGDOM_SPAWN_BUFFER);
         if (kingdomOpt.isEmpty()) return;
 
-        // Bloqueia reforcos em cadeia de zumbis/cascosos e patrulhas perto do reino
         if (reason == EntitySpawnReason.REINFORCEMENT || reason == EntitySpawnReason.PATROL) {
             event.setResult(MobSpawnEvent.PositionCheck.Result.FAIL);
             return;
         }
 
-        // Reduz a frequencia geral do spawn natural
         if (level.getRandom().nextFloat() < 0.70f) {
             event.setResult(MobSpawnEvent.PositionCheck.Result.FAIL);
             return;
@@ -172,7 +170,6 @@ public class KingdomEvents {
     public static void onLivingIncomingDamage(LivingIncomingDamageEvent event) {
         Entity victim = event.getEntity();
 
-        // Impede que NPCs protegidos (Construtor e Mestres) morram para lava ou monstros
         if (victim.getPersistentData().getBoolean(KingdomNpcManager.TAG_PROTECTED).orElse(false)) {
             event.setCanceled(true);
             if (victim instanceof Mob victimMob) {
@@ -182,32 +179,56 @@ public class KingdomEvents {
         }
 
         Entity attacker = event.getSource().getEntity();
-        if (attacker == null) return;
+        if (attacker != null) {
+            String attackerOwner = attacker.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
+            if (!attackerOwner.isEmpty()) {
+                boolean isOwnerPlayer = victim.getUUID().toString().equals(attackerOwner);
+                String victimOwner = victim.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
+                boolean isSameKingdomNpc = attackerOwner.equals(victimOwner);
 
-        String attackerOwner = attacker.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
-        if (attackerOwner.isEmpty()) return;
+                if (isOwnerPlayer || isSameKingdomNpc) {
+                    event.setCanceled(true);
 
-        boolean isOwnerPlayer = victim.getUUID().toString().equals(attackerOwner);
-        String victimOwner = victim.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
-        boolean isSameKingdomNpc = attackerOwner.equals(victimOwner);
-
-        if (isOwnerPlayer || isSameKingdomNpc) {
-            event.setCanceled(true);
-
-            if (attacker instanceof Mob attackerMob && attackerMob.getTarget() == victim) {
-                attackerMob.setTarget(null);
-            }
-            if (victim instanceof Mob victimMob && victimMob.getTarget() == attacker) {
-                victimMob.setTarget(null);
+                    if (attacker instanceof Mob attackerMob && attackerMob.getTarget() == victim) {
+                        attackerMob.setTarget(null);
+                    }
+                    if (victim instanceof Mob victimMob && victimMob.getTarget() == attacker) {
+                        victimMob.setTarget(null);
+                    }
+                    return;
+                }
             }
         }
+
+        // Bonus de combate das Divindades (Kelemvor Era 1 e Silvanus Era 3)
+        DeityPowerManager.onCombatIncomingDamage(event);
     }
 
     public static void onLivingDeath(LivingDeathEvent event) {
         if (!(event.getEntity().level() instanceof ServerLevel level)) return;
 
         Entity entity = event.getEntity();
+
+        // Bonus ao abater monstros (Kelemvor Era 2 e Era 3)
+        if (entity instanceof Monster monster) {
+            DeityPowerManager.onMonsterKilled(level.getServer().overworld(), monster, event.getSource().getEntity());
+            return;
+        }
+
         String role = entity.getPersistentData().getString(KingdomNpcManager.TAG_ROLE).orElse("");
+
+        // Morte do Heroi da Divindade -> inicia contagem de 90s para renascer no Castelo
+        if (KingdomNpcManager.ROLE_HERO_UNIT.equals(role)) {
+            String ownerUuidStr = entity.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
+            if (!ownerUuidStr.isEmpty()) {
+                try {
+                    DeityPowerManager.onHeroDied(level.getServer().overworld(), UUID.fromString(ownerUuidStr));
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+            return;
+        }
+
         if (!KingdomNpcManager.ROLE_GUARD_UNIT.equals(role)
                 && !KingdomNpcManager.ROLE_MINER_UNIT.equals(role)
                 && !KingdomNpcManager.ROLE_FARMER_UNIT.equals(role)
@@ -235,10 +256,38 @@ public class KingdomEvents {
                 Commands.literal("reino")
                         .executes(ctx -> {
                             ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§6[OneKingdown] Comandos: §f/reino info§7, §f/reino codigo§7, §f/reino casa§7, §f/reino contratar <guarda|mineiro|fazendeiro|madeireiro|clerigo>§7, §f/reino listar§7, §f/reino addxp <qtd>"
+                                    "§6[OneKingdown] Comandos: §f/reino info§7, §f/reino divindade§7, §f/reino poder§7, §f/reino heroi [chamar]§7, §f/reino codigo§7, §f/reino casa§7, §f/reino contratar <guarda|mineiro|fazendeiro|madeireiro|clerigo>§7, §f/reino listar§7, §f/reino addxp <qtd>"
                             ), false);
                             return 1;
                         })
+                        .then(Commands.literal("divindade").executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            ServerLevel overworld = ctx.getSource().getServer().overworld();
+                            KingdomData.Kingdom k = KingdomManager.get().getOrCreateKingdom(overworld, player);
+                            DeityPowerManager.sendDeityOverview(player, k);
+                            return 1;
+                        }))
+                        .then(Commands.literal("poder").executes(ctx -> {
+                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                            ServerLevel overworld = ctx.getSource().getServer().overworld();
+                            DeityPowerManager.activateEra4Power(overworld, player);
+                            return 1;
+                        }))
+                        .then(Commands.literal("heroi")
+                                .executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    ServerLevel overworld = ctx.getSource().getServer().overworld();
+                                    KingdomData.Kingdom k = KingdomManager.get().getOrCreateKingdom(overworld, player);
+                                    DeityPowerManager.sendHeroStatus(overworld, player, k, false);
+                                    return 1;
+                                })
+                                .then(Commands.literal("chamar").executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    ServerLevel overworld = ctx.getSource().getServer().overworld();
+                                    KingdomData.Kingdom k = KingdomManager.get().getOrCreateKingdom(overworld, player);
+                                    DeityPowerManager.sendHeroStatus(overworld, player, k, true);
+                                    return 1;
+                                })))
                         .then(Commands.literal("codigo").executes(ctx -> {
                             KingdomManager manager = KingdomManager.get();
                             KingdomData.Room room = manager.getOrCreatePrimaryRoom();
@@ -258,10 +307,13 @@ public class KingdomEvents {
                             String roomCount = room != null ? (room.kingdoms.size() + "/" + room.maxPlayers) : "?";
                             String roomCode = room != null ? room.roomCode : "?";
                             int nextUpgradeLevel = k.currentTier * 10;
+                            KingdomDeity deity = k.getDeity();
 
                             ctx.getSource().sendSuccess(() -> Component.literal(
                                     "§6=== Reino do General " + k.ownerName + " ===\n"
                                             + "§7Sala: §f#" + k.roomId + " (" + roomCount + " jogadores) §7| Codigo: §e" + roomCode + "\n"
+                                            + "§7Divindade: " + deity.chatColor + deity.displayName + " §7(" + deity.domain + ")\n"
+                                            + "§7Herói: " + deity.chatColor + DeityPowerManager.getHeroTitle(deity) + "\n"
                                             + "§7Terreno: §f" + k.getTheme().displayName + " §7| Bandeira: §f" + k.getBannerColor().displayName + "\n"
                                             + "§7Nivel: §f" + k.level + " §7(XP: §f" + k.xp + "/" + Config.xpPerLevel + "§7) | §eEra " + k.currentTier + " §7(prox. nivel " + nextUpgradeLevel + ")\n"
                                             + "§eCidadaos: §f" + k.getTotalCitizens() + "/" + k.getMaxCitizens() + "\n"
@@ -312,7 +364,9 @@ public class KingdomEvents {
                             StringBuilder sb = new StringBuilder("§6=== Sala #" + room.roomId
                                     + " [" + room.roomCode + "] (" + room.kingdoms.size() + "/" + room.maxPlayers + ") ===");
                             for (KingdomData.Kingdom k : room.kingdoms) {
+                                KingdomDeity d = k.getDeity();
                                 sb.append("\n§e- ").append(k.ownerName)
+                                        .append(" §7| ").append(d.chatColor).append(d.displayName)
                                         .append(" §7| ").append(k.getTheme().displayName)
                                         .append(" (").append(k.getBannerColor().displayName).append(")")
                                         .append(" | Nv ").append(k.level)

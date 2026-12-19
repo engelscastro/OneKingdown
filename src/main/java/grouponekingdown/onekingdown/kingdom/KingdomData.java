@@ -49,6 +49,7 @@ public class KingdomData {
         public double circleBaseAngle = 0.0;
         public List<Integer> slotThemes = new ArrayList<>();
         public List<Integer> slotBanners = new ArrayList<>();
+        public List<Integer> slotDeities = new ArrayList<>();
         public List<Boolean> slotNpc = new ArrayList<>();
         public List<Kingdom> kingdoms = new ArrayList<>();
 
@@ -78,6 +79,13 @@ public class KingdomData {
             return slotIndex % KingdomTheme.BannerColor.values().length;
         }
 
+        public int getDeityForSlot(int slotIndex) {
+            if (slotIndex >= 0 && slotIndex < slotDeities.size()) {
+                return slotDeities.get(slotIndex);
+            }
+            return slotIndex % KingdomDeity.values().length;
+        }
+
         public boolean isSlotNpc(int slotIndex) {
             if (slotIndex >= 0 && slotIndex < slotNpc.size()) {
                 return Boolean.TRUE.equals(slotNpc.get(slotIndex));
@@ -97,6 +105,7 @@ public class KingdomData {
         public int sideSize;
         public int themeOrdinal = 0;
         public int bannerOrdinal = 0;
+        public int deityOrdinal = 0;
         public int level = 1;
         public int xp = 0;
         public int currentTier = 1;
@@ -110,7 +119,6 @@ public class KingdomData {
         public int clericsCount = 0;
         public int bonusCitizens = 0; // +5 por cada house_nv1.nbt construida
         public int extraMastersCount = 0;
-
 
         // Posicao da Igreja (igreja_nv2.nbt) quando construida pelo General
         public boolean hasChurch = false;
@@ -136,6 +144,7 @@ public class KingdomData {
             this.sideSize = sideSize;
             this.themeOrdinal = themeOrdinal;
             this.bannerOrdinal = bannerOrdinal;
+            this.deityOrdinal = 0;
             this.level = 1;
             this.xp = 0;
             this.currentTier = 1;
@@ -159,6 +168,10 @@ public class KingdomData {
 
         public KingdomTheme.BannerColor getBannerColor() {
             return KingdomTheme.BannerColor.byOrdinal(bannerOrdinal);
+        }
+
+        public KingdomDeity getDeity() {
+            return KingdomDeity.byOrdinal(deityOrdinal);
         }
 
         public int getMinX() {
@@ -256,8 +269,9 @@ public class KingdomData {
         }
 
         public int getMaxCitizens() {
-            // Base por Era: Era 1=15, Era 2=20, Era 3=25, Era 4=30, Era 5=35 (+5 por cada house_nv1)
-            return 10 + (currentTier * 5) + bonusCitizens;
+            // Base por Era: Era 1=15, Era 2=20, Era 3=25, Era 4=30, Era 5=35 (+5 por cada house_nv1, +2 se Tempus)
+            int deityBonus = (getDeity() == KingdomDeity.TEMPUS) ? 2 : 0;
+            return 10 + (currentTier * 5) + bonusCitizens + deityBonus;
         }
 
         public boolean hasCitizenSpace() {

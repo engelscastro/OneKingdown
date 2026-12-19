@@ -59,16 +59,12 @@ public class KingdomManager {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Random RANDOM = new Random();
 
-    // Raio padrao do circulo de reinos ao redor do centro de invasao (Pequeno = 300, Medio = 600, Grande = 1000)
     private static final int DEFAULT_KINGDOM_STEP = 300;
-
-    // Nivel do mar no Overworld (agua ate Y=62; piso do reino nivelado em Y=63)
     private static final int SEA_LEVEL_Y = 63;
     private static final int MIN_KINGDOM_Y = 63;
     private static final int MAX_KINGDOM_Y = 68;
     private static final int MAX_CORNER_Y = 76;
 
-    // Configuracoes do Lobby aereo de espera
     private static final int LOBBY_Y = 220;
     private static final int LOBBY_HALF_SIZE = 7;
     private static final int LOBBY_HEIGHT = 5;
@@ -80,7 +76,7 @@ public class KingdomManager {
     private record PendingKingdomBuild(
             KingdomData.Room room,
             int slotIndex,
-            UUID playerUuid, // null quando for reino NPC
+            UUID playerUuid,
             String ownerName
     ) {}
 
@@ -290,10 +286,10 @@ public class KingdomManager {
 
     public static void applyRoomSetup(ServerPlayer host, int maxPlayers, int[] bannerOrdinals,
                                       boolean[] npcSlots, boolean mapOpen, int kingdomSpacing) {
-        applyRoomSetup(host, maxPlayers, null, bannerOrdinals, npcSlots, mapOpen, kingdomSpacing);
+        applyRoomSetup(host, maxPlayers, bannerOrdinals, null, npcSlots, mapOpen, kingdomSpacing);
     }
 
-    public static void applyRoomSetup(ServerPlayer host, int maxPlayers, int[] themeOrdinals, int[] bannerOrdinals,
+    public static void applyRoomSetup(ServerPlayer host, int maxPlayers, int[] bannerOrdinals, int[] deityOrdinals,
                                       boolean[] npcSlots, boolean mapOpen, int kingdomSpacing) {
         KingdomManager manager = get();
         if (manager == null) return;
@@ -306,12 +302,15 @@ public class KingdomManager {
         room.kingdomSpacing = clampedSpacing;
         room.slotThemes.clear();
         room.slotBanners.clear();
+        room.slotDeities.clear();
         room.slotNpc.clear();
         for (int i = 0; i < clampedMax; i++) {
             int banner = (bannerOrdinals != null && i < bannerOrdinals.length) ? bannerOrdinals[i] : i;
+            int deity = (deityOrdinals != null && i < deityOrdinals.length) ? deityOrdinals[i] : (i % KingdomDeity.values().length);
             boolean isNpc = (i > 0) && (npcSlots != null && i < npcSlots.length && npcSlots[i]);
             room.slotThemes.add(0);
             room.slotBanners.add(banner);
+            room.slotDeities.add(deity);
             room.slotNpc.add(isNpc);
         }
         room.configured = true;
@@ -355,9 +354,6 @@ public class KingdomManager {
         );
     }
 
-    /**
-     * Detecta o tema de terreno da cidade automaticamente a partir do bioma natural do mundo naquela posicao.
-     */
     private static KingdomTheme detectThemeFromBiome(ServerLevel level, int x, int y, int z) {
         Holder<Biome> biomeHolder = level.getBiome(new BlockPos(x, y, z));
         String biomeName = biomeHolder.getRegisteredName().toLowerCase(Locale.ROOT);
@@ -395,10 +391,6 @@ public class KingdomManager {
         return KingdomTheme.PLAINS;
     }
 
-    /**
-     * Encontra e trava uma formacao circular rigida (centro + todos os slots) em terra firme no nivel do mar,
-     * usando consulta direta ao ChunkGenerator/NoiseBiome (sem gerar chunks sincronamente).
-     */
     private static void ensureRoomFormationInitialized(ServerLevel level, KingdomData.Room room) {
         if (room.centerInitialized) return;
 
@@ -535,9 +527,6 @@ public class KingdomManager {
         return biomeName.contains("ocean") || biomeName.contains("river");
     }
 
-    /**
-     * Calcula a coordenada exata de um slot sobre a circunferencia ao redor do centro da sala.
-     */
     private static int[] getCircularPoint(int centerX, int centerZ, int slotIndex, int totalSlots, int radius, double baseAngle) {
         int safeRadius = radius > 0 ? radius : DEFAULT_KINGDOM_STEP;
         int count = Math.max(1, totalSlots);
@@ -547,9 +536,6 @@ public class KingdomManager {
         return new int[]{x, z};
     }
 
-    /**
-     * Retorna o ponto central exato da sala (nucleo das invasoes e encontro das estradas).
-     */
     public static BlockPos getRoomCenterPos(ServerLevel overworld, KingdomData.Room room) {
         ensureRoomFormationInitialized(overworld, room);
         return new BlockPos(room.centerX, SEA_LEVEL_Y, room.centerZ);
@@ -607,6 +593,7 @@ public class KingdomManager {
                 themeOrdinal,
                 bannerOrdinal
         );
+        kingdom.deityOrdinal = targetRoom.getDeityForSlot(slotIndex);
 
         BlockPos roomCenter = getRoomCenterPos(overworld, targetRoom);
 
@@ -689,13 +676,15 @@ public class KingdomManager {
         String biomeName = CastleStructureBuilder.resolveBiomePalette(
                 overworld, kingdom.centerX, kingdom.centerY, kingdom.centerZ, kingdom.sideSize
         ).displayName();
+        KingdomDeity deity = kingdom.getDeity();
 
         guest.sendSystemMessage(Component.literal(
                 "§a[OneKingdown] Voce entrou na Sala #" + room.roomId + " (" + room.roomCode + ")!"
         ));
         guest.sendSystemMessage(Component.literal(
-                "§7Seu reino (bioma local): §f" + biomeName
+                "§7Bioma: §f" + biomeName
                         + " §7| Bandeira: §f" + kingdom.getBannerColor().displayName
+                        + " §7| Divindade: " + deity.chatColor + deity.displayName
         ));
     }
 
@@ -783,12 +772,10 @@ public class KingdomManager {
                 .map(r -> getRoomCenterPos(overworld, r))
                 .orElse(new BlockPos(kingdom.centerX, kingdom.centerY, kingdom.centerZ));
 
-        // Dispara a Invasao Orc Nv. 1 ao atingir o Nivel 7 (antes da Era 2)
         if (previousLevel < 7 && kingdom.level >= 7) {
             InvasionManager.onKingdomLevelReached(overworld, invasionOrigin, 7);
         }
 
-        // Dispara a Invasao Drow ao atingir o Nivel 12
         if (previousLevel < 12 && kingdom.level >= 12) {
             InvasionManager.onKingdomLevelReached(overworld, invasionOrigin, 12);
         }
@@ -796,14 +783,22 @@ public class KingdomManager {
         if (upgraded) {
             CastleStructureBuilder.buildOrUpgradeCastle(overworld, kingdom);
             KingdomNpcManager.syncKingdomNpcs(overworld, kingdom);
+
+            KingdomDeity deity = kingdom.getDeity();
+            String unlockedPower = deity.getEraDescription(kingdom.currentTier);
+
             player.sendSystemMessage(Component.literal(
                     "§6§l[OneKingdown] EVOLUCAO! Castelo e construcoes atualizados para a Era " + kingdom.currentTier + "!"
             ));
+            player.sendSystemMessage(Component.literal(
+                    deity.chatColor + "§l[Bênção de " + deity.displayName + "] §f" + unlockedPower
+            ));
+
             PacketDistributor.sendToPlayer(player, KingDialoguePayload.of(
                     KingDialoguePose.NORMAL,
-                    "Glória ao Reino!",
-                    "Nosso castelo evoluiu para a Era " + kingdom.currentTier + "!",
-                    100
+                    "Era " + kingdom.currentTier + " — " + deity.displayName,
+                    unlockedPower,
+                    120
             ));
 
             InvasionManager.onCastleTierReached(
@@ -894,20 +889,23 @@ public class KingdomManager {
                             String biomeName = CastleStructureBuilder.resolveBiomePalette(
                                     overworld, k.centerX, k.centerY, k.centerZ, k.sideSize
                             ).displayName();
+                            KingdomDeity deity = k.getDeity();
                             sendLobbyCountdownTitle(
                                     p,
                                     "§a§lO JOGO COMECOU!",
-                                    "§fBioma: §e" + biomeName + " §7| §fProteja seu Rei!",
-                                    "§aPartida iniciada! Boa sorte, General!"
+                                    "§fBioma: §e" + biomeName + " §7| " + deity.chatColor + deity.displayName,
+                                    "§aPartida iniciada! Use /reino divindade para ver os poderes."
                             );
                             PacketDistributor.sendToPlayer(p, KingDialoguePayload.of(
                                     KingDialoguePose.NORMAL,
-                                    "Saudações, General!",
-                                    "Nosso reino foi erguido em " + biomeName + ". Proteja a coroa!",
-                                    100
+                                    "Sob a bênção de " + deity.displayName,
+                                    "Nosso reino foi erguido em " + biomeName + ". " + deity.era1Desc,
+                                    120
                             ));
                             p.sendSystemMessage(Component.literal(
-                                    "§a§l[OneKingdown] O jogo comecou! Seu reino nasceu em: §f" + biomeName
+                                    "§a§l[OneKingdown] O jogo comecou! Bioma: §f" + biomeName
+                                            + " §7| Divindade: " + deity.chatColor + deity.displayName
+                                            + " §7(" + deity.domain + ")"
                             ));
                         });
                     }
@@ -928,6 +926,7 @@ public class KingdomManager {
                         if (runHudUpdate) {
                             sendHudSnapshot(overworld, owner, kingdom);
                             KingdomNpcManager.tickTroopOrders(overworld, kingdom, owner);
+                            DeityPowerManager.tickKingdomDeity(overworld, kingdom, owner);
                         }
                     }
                 }

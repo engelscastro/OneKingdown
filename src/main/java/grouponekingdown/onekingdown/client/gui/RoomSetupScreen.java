@@ -1,5 +1,6 @@
 package grouponekingdown.onekingdown.client.gui;
 
+import grouponekingdown.onekingdown.kingdom.KingdomDeity;
 import grouponekingdown.onekingdown.kingdom.KingdomTheme;
 import grouponekingdown.onekingdown.network.ConfirmRoomSetupPayload;
 import grouponekingdown.onekingdown.network.JoinRoomCodePayload;
@@ -22,11 +23,12 @@ public class RoomSetupScreen extends Screen {
 
     private int selectedPlayers;
     private boolean mapOpen = true;
-    private int mapSizeIndex = 0; // 0 = Pequeno (300), 1 = Medio (600), 2 = Grande (1000)
+    private int mapSizeIndex = 0;
     private final KingdomTheme.BannerColor[] slotBanners = new KingdomTheme.BannerColor[MAX_SLOTS];
+    private final KingdomDeity[] slotDeities = new KingdomDeity[MAX_SLOTS];
     private final boolean[] slotIsNpc = new boolean[MAX_SLOTS];
+    private int previewDeitySlot = 0;
 
-    // Rolagem vertical (ativada apenas se a tela for pequena demais)
     private int scrollOffset = 0;
     private int visibleRows = MAX_SLOTS;
 
@@ -34,7 +36,6 @@ public class RoomSetupScreen extends Screen {
     private String typedCodeDraft = "";
     private String feedbackMessage = "";
 
-    // Metricas responsivas
     private int panelW;
     private int panelH;
     private int left;
@@ -54,6 +55,8 @@ public class RoomSetupScreen extends Screen {
     private int labelW;
     private int roleBtnX;
     private int roleBtnW;
+    private int deityBtnX;
+    private int deityBtnW;
     private int bannerBtnX;
     private int bannerBtnW;
     private int swatchX;
@@ -74,18 +77,20 @@ public class RoomSetupScreen extends Screen {
                 KingdomTheme.BannerColor.YELLOW,
                 KingdomTheme.BannerColor.PURPLE
         };
+        KingdomDeity[] allDeities = KingdomDeity.values();
         for (int i = 0; i < MAX_SLOTS; i++) {
             slotBanners[i] = defaultColors[i];
+            slotDeities[i] = allDeities[i % allDeities.length];
             slotIsNpc[i] = (i > 0);
         }
     }
 
     private void computeLayout() {
-        int marginX = 10;
+        int marginX = 8;
         int marginY = 6;
 
-        this.panelW = Math.min(380, Math.max(250, this.width - (marginX * 2)));
-        this.compactMode = this.panelW < 330;
+        this.panelW = Math.min(450, Math.max(270, this.width - (marginX * 2)));
+        this.compactMode = this.panelW < 385;
         this.padding = this.compactMode ? 8 : 12;
         this.left = (this.width - this.panelW) / 2;
         this.innerLeft = this.left + this.padding;
@@ -102,7 +107,7 @@ public class RoomSetupScreen extends Screen {
 
         int availH = this.height - (marginY * 2);
         int headerH = 78 + this.tabsOffsetY;
-        int footerH = 36;
+        int footerH = 52; // Inclui linha de descricao da divindade selecionada + botao Iniciar
         this.rowH = 18;
         this.rowStep = 20;
 
@@ -124,14 +129,17 @@ public class RoomSetupScreen extends Screen {
         int contentRight = needsScroll ? (this.scrollBarX - 4) : this.innerRight;
         int contentW = contentRight - this.innerLeft;
 
-        int gap = 5;
-        this.labelW = this.compactMode ? 22 : 44;
-        this.roleBtnW = this.compactMode ? 48 : 64;
-        this.swatchW = 12;
-        this.bannerBtnW = Math.max(72, contentW - this.labelW - this.roleBtnW - this.swatchW - (gap * 3));
+        int gap = 4;
+        this.labelW = this.compactMode ? 18 : 42;
+        this.roleBtnW = this.compactMode ? 42 : 52;
+        this.swatchW = 10;
+        int remainingW = Math.max(120, contentW - this.labelW - this.roleBtnW - this.swatchW - (gap * 4));
+        this.deityBtnW = Math.max(66, (remainingW * 52) / 100);
+        this.bannerBtnW = Math.max(54, remainingW - this.deityBtnW);
 
         this.roleBtnX = this.innerLeft + this.labelW + gap;
-        this.bannerBtnX = this.roleBtnX + this.roleBtnW + gap;
+        this.deityBtnX = this.roleBtnX + this.roleBtnW + gap;
+        this.bannerBtnX = this.deityBtnX + this.deityBtnW + gap;
         this.swatchX = this.bannerBtnX + this.bannerBtnW + gap;
 
         this.countControlsX = this.innerRight - 68;
@@ -212,6 +220,7 @@ public class RoomSetupScreen extends Screen {
         this.addRenderableWidget(Button.builder(Component.literal("-"), btn -> {
             if (selectedPlayers > 1) {
                 selectedPlayers--;
+                if (previewDeitySlot >= selectedPlayers) previewDeitySlot = 0;
                 this.init();
             }
         }).bounds(this.countControlsX, playersRowY, 18, 16).build());
@@ -223,7 +232,6 @@ public class RoomSetupScreen extends Screen {
             }
         }).bounds(this.countControlsX + 50, playersRowY, 18, 16).build());
 
-        // Opcoes lado a lado: Mapa Aberto/Fechado + Tamanho do Mapa
         int optGap = 6;
         int halfOptW = (this.innerW - optGap) / 2;
 
@@ -243,7 +251,7 @@ public class RoomSetupScreen extends Screen {
                 }
         ).bounds(this.innerLeft + halfOptW + optGap, optionsRowY, this.innerW - halfOptW - optGap, 16).build());
 
-        // Linhas dos reinos (terreno definido automaticamente pelo bioma local)
+        // Linhas dos reinos: Papel | Divindade | Bandeira
         for (int v = 0; v < this.visibleRows; v++) {
             final int slotIdx = this.scrollOffset + v;
             if (slotIdx >= selectedPlayers) break;
@@ -265,18 +273,28 @@ public class RoomSetupScreen extends Screen {
                 ).bounds(this.roleBtnX, rowY, this.roleBtnW, this.rowH).build());
             }
 
-            String bannerLabel = (this.compactMode ? "" : "Bandeira: ") + slotBanners[slotIdx].displayName;
+            String deityLabel = (this.compactMode ? "" : "Deus: ") + slotDeities[slotIdx].displayName;
+            this.addRenderableWidget(Button.builder(
+                    Component.literal(deityLabel),
+                    btn -> {
+                        slotDeities[slotIdx] = slotDeities[slotIdx].next();
+                        previewDeitySlot = slotIdx;
+                        String updated = (this.compactMode ? "" : "Deus: ") + slotDeities[slotIdx].displayName;
+                        btn.setMessage(Component.literal(updated));
+                    }
+            ).bounds(this.deityBtnX, rowY, this.deityBtnW, this.rowH).build());
+
+            String bannerLabel = (this.compactMode ? "" : "Cor: ") + slotBanners[slotIdx].displayName;
             this.addRenderableWidget(Button.builder(
                     Component.literal(bannerLabel),
                     btn -> {
                         slotBanners[slotIdx] = slotBanners[slotIdx].next();
-                        String updated = (this.compactMode ? "" : "Bandeira: ") + slotBanners[slotIdx].displayName;
+                        String updated = (this.compactMode ? "" : "Cor: ") + slotBanners[slotIdx].displayName;
                         btn.setMessage(Component.literal(updated));
                     }
             ).bounds(this.bannerBtnX, rowY, this.bannerBtnW, this.rowH).build());
         }
 
-        // Botoes de rolagem so aparecem se realmente faltar altura na tela
         int maxScroll = Math.max(0, selectedPlayers - this.visibleRows);
         if (maxScroll > 0) {
             Button upBtn = Button.builder(Component.literal("^"), btn -> {
@@ -298,18 +316,20 @@ public class RoomSetupScreen extends Screen {
             this.addRenderableWidget(downBtn);
         }
 
-        int startBtnW = Math.min(210, this.innerW);
-        int startBtnY = this.rowsStartY + this.listAreaH + 5;
+        int startBtnW = Math.min(220, this.innerW);
+        int startBtnY = this.rowsStartY + this.listAreaH + 20;
         this.addRenderableWidget(Button.builder(Component.literal("Iniciar Jogo e Gerar Reinos"), btn -> {
             int[] banners = new int[selectedPlayers];
+            int[] deities = new int[selectedPlayers];
             boolean[] npcs = new boolean[selectedPlayers];
             for (int i = 0; i < selectedPlayers; i++) {
                 banners[i] = slotBanners[i].ordinal();
+                deities[i] = slotDeities[i].ordinal();
                 npcs[i] = (i > 0) && slotIsNpc[i];
             }
             int spacing = MAP_SIZE_VALUES[mapSizeIndex];
             ClientPacketDistributor.sendToServer(
-                    new ConfirmRoomSetupPayload(selectedPlayers, banners, npcs, mapOpen, spacing)
+                    new ConfirmRoomSetupPayload(selectedPlayers, banners, deities, npcs, mapOpen, spacing)
             );
             this.onClose();
         }).bounds(centerX - (startBtnW / 2), startBtnY, startBtnW, 18).build());
@@ -351,7 +371,7 @@ public class RoomSetupScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor gui, int mouseX, int mouseY, float partialTick) {
         this.computeLayout();
         int centerX = this.width / 2;
-        float textScale = this.compactMode ? 0.78f : 0.85f;
+        float textScale = this.compactMode ? 0.76f : 0.85f;
 
         gui.fill(0, 0, this.width, this.height, 0xCC0D0D12);
         gui.fill(this.left, this.topY, this.left + this.panelW, this.topY + this.panelH, 0xEE1B1E26);
@@ -388,6 +408,12 @@ public class RoomSetupScreen extends Screen {
                 gui.outline(this.swatchX, swatchTop, this.swatchX + this.swatchW, swatchBottom, 0xFFFFFFFF);
             }
 
+            // Resumo da divindade selecionada
+            int safeSlot = Math.max(0, Math.min(selectedPlayers - 1, previewDeitySlot));
+            KingdomDeity preview = slotDeities[safeSlot];
+            String previewText = "R" + (safeSlot + 1) + " " + preview.displayName + " (" + preview.domain + "): " + preview.era1Desc;
+            drawScaledText(gui, previewText, this.innerLeft, this.rowsStartY + this.listAreaH + 6, preview.argbColor, 0.72f);
+
             int maxScroll = Math.max(0, selectedPlayers - this.visibleRows);
             if (maxScroll > 0) {
                 int trackTop = this.rowsStartY + 16;
@@ -404,7 +430,7 @@ public class RoomSetupScreen extends Screen {
         }
 
         if (!feedbackMessage.isEmpty()) {
-            drawScaledText(gui, feedbackMessage, this.innerLeft, this.topY + this.panelH - 10, 0xFF55FF55, 0.80f);
+            drawScaledText(gui, feedbackMessage, this.innerLeft, this.topY + this.panelH - 10, 0xFF55FF55, 0.78f);
         }
 
         super.extractRenderState(gui, mouseX, mouseY, partialTick);
