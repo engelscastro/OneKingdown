@@ -1,6 +1,7 @@
 package grouponekingdown.onekingdown;
 
 import com.mojang.logging.LogUtils;
+import grouponekingdown.onekingdown.client.StructurePlacementManager;
 import grouponekingdown.onekingdown.client.gui.GeneralCommandOverlay;
 import grouponekingdown.onekingdown.client.gui.KingDialogueOverlay;
 import grouponekingdown.onekingdown.client.gui.KingdomMinimapOverlay;
@@ -236,6 +237,7 @@ public class Onekingdown {
             NeoForge.EVENT_BUS.addListener(GeneralCommandOverlay::onRenderGui);
             NeoForge.EVENT_BUS.addListener(GeneralCommandOverlay::onClientTick);
             NeoForge.EVENT_BUS.addListener(GeneralCommandOverlay::onInteraction);
+            NeoForge.EVENT_BUS.addListener(StructurePlacementManager::onSubmitCustomGeometry);
             NeoForge.EVENT_BUS.addListener(KingdomMinimapOverlay::onRenderGui);
             NeoForge.EVENT_BUS.addListener(KingdomMinimapOverlay::onClientTick);
             NeoForge.EVENT_BUS.addListener(KingDialogueOverlay::onRenderGui);

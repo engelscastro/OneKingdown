@@ -67,6 +67,21 @@ public class KingdomNpcManager {
     public static final String ROLE_CLERIC_UNIT = "CLERIC_UNIT";
     public static final String ROLE_WORKER_UNIT = "WORKER_UNIT";
 
+    private static boolean isCombatantRole(String role) {
+        return ROLE_GUARD_UNIT.equals(role)
+                || ROLE_CLERIC_UNIT.equals(role)
+                || ROLE_HERO_UNIT.equals(role);
+    }
+
+    private static boolean matchesTargetFilter(String role, String targetType) {
+        return switch (targetType) {
+            case "GUARD" -> ROLE_GUARD_UNIT.equals(role);
+            case "CLERIC" -> ROLE_CLERIC_UNIT.equals(role);
+            case "HERO" -> ROLE_HERO_UNIT.equals(role);
+            default -> isCombatantRole(role);
+        };
+    }
+
     public static String getGuardStatus(Mob guard) {
         String status = guard.getPersistentData().getString(TAG_STATUS).orElse("");
         return status.isEmpty() ? STATUS_IDLE : status;
@@ -1853,6 +1868,11 @@ public class KingdomNpcManager {
     // ==================== ORDENS TATICAS DAS TROPAS ====================
 
     public static void executeTroopCommand(ServerLevel overworld, ServerPlayer general, String order, int groupSize) {
+        executeTroopCommand(overworld, general, order, groupSize, "ALL");
+    }
+
+    public static void executeTroopCommand(ServerLevel overworld, ServerPlayer general, String order,
+                                           int groupSize, String targetType) {
         KingdomManager manager = KingdomManager.get();
         if (manager == null) return;
 
@@ -1869,18 +1889,25 @@ public class KingdomNpcManager {
         );
 
         String ownerId = general.getUUID().toString();
+        String filter = (targetType == null || targetType.isEmpty()) ? "ALL" : targetType;
         List<Mob> guards = new java.util.ArrayList<>();
         for (Entity e : overworld.getEntities((Entity) null, searchBox, ent -> {
             if (!(ent instanceof Mob) || !ent.isAlive()) return false;
             if (!ownerId.equals(ent.getPersistentData().getString(TAG_OWNER).orElse(""))) return false;
             String r = ent.getPersistentData().getString(TAG_ROLE).orElse("");
-            return ROLE_GUARD_UNIT.equals(r) || ROLE_HERO_UNIT.equals(r);
+            return matchesTargetFilter(r, filter);
         })) {
             guards.add((Mob) e);
         }
 
         if (guards.isEmpty()) {
-            general.sendSystemMessage(Component.literal("§c[Tropas] Nenhum guarda ou heroi encontrado para receber a ordem."));
+            String label = switch (filter) {
+                case "GUARD" -> "guarda";
+                case "CLERIC" -> "clerigo";
+                case "HERO" -> "heroi";
+                default -> "combatente";
+            };
+            general.sendSystemMessage(Component.literal("§c[Tropas] Nenhum " + label + " encontrado para receber a ordem."));
             return;
         }
 
@@ -1942,9 +1969,9 @@ public class KingdomNpcManager {
         }
 
         String commandSpeech = switch (order) {
-            case "KING" -> "Guardas, recuem e protejam o Rei imediatamente!";
-            case "GOTO_GENERAL" -> "Tropas, avancem para a posição do General e ataquem o inimigo!";
-            case "FOLLOW_GENERAL" -> "Escolta real, sigam o General e ataquem os inimigos!";
+            case "KING" -> "Tropas, recuem e protejam o Rei imediatamente!";
+            case "GOTO_GENERAL" -> "Tropas, avancem para a posição do General!";
+            case "FOLLOW_GENERAL" -> "Escolta real, sigam o General!";
             case "SURROUND" -> "Sentinelas, cerquem o perímetro e defendam o reino!";
             default -> "Ataquem o inimigo!";
         };
@@ -2009,11 +2036,11 @@ public class KingdomNpcManager {
             }
 
             if (ROLE_CLERIC_UNIT.equals(role)) {
-                tickClericHealing(overworld, kingdom, general, mob);
-                continue;
+                boolean busyHealing = tickClericHealing(overworld, kingdom, general, mob);
+                if (busyHealing) continue;
             }
 
-            if (!ROLE_GUARD_UNIT.equals(role) && !ROLE_HERO_UNIT.equals(role)) continue;
+            if (!isCombatantRole(role)) continue;
             Mob guard = mob;
             if (guard.getTarget() != null && guard.getTarget().isAlive()) continue;
 
@@ -2055,8 +2082,8 @@ public class KingdomNpcManager {
         aggroMonstersOntoCitizens(overworld, kingdom);
     }
 
-    private static void tickClericHealing(ServerLevel overworld, KingdomData.Kingdom kingdom,
-                                          ServerPlayer general, Mob cleric) {
+    private static boolean tickClericHealing(ServerLevel overworld, KingdomData.Kingdom kingdom,
+                                             ServerPlayer general, Mob cleric) {
         CompoundTag data = cleric.getPersistentData();
         int lv = Math.max(1, Math.min(5, data.getInt(TAG_LEVEL).orElse(1)));
         int cooldown = data.getInt(TAG_HEAL_COOLDOWN).orElse(0);
@@ -2091,12 +2118,15 @@ public class KingdomNpcManager {
         }
 
         if (bestTarget == null) {
-            BlockPos home = kingdom.getChurchPos();
-            if (cleric.distanceToSqr(home.getX() + 0.5, home.getY(), home.getZ() + 0.5) > 12.0 * 12.0) {
-                int hy = findSafeStandingY(overworld, home.getX() + 1, home.getY(), home.getZ());
-                moveNpcStepToward(overworld, cleric, home.getX() + 1.5, hy, home.getZ() + 0.5, 1.05);
+            String activeOrder = data.getString("onekingdown_order").orElse("");
+            if (activeOrder.isEmpty()) {
+                BlockPos home = kingdom.getChurchPos();
+                if (cleric.distanceToSqr(home.getX() + 0.5, home.getY(), home.getZ() + 0.5) > 12.0 * 12.0) {
+                    int hy = findSafeStandingY(overworld, home.getX() + 1, home.getY(), home.getZ());
+                    moveNpcStepToward(overworld, cleric, home.getX() + 1.5, hy, home.getZ() + 0.5, 1.05);
+                }
             }
-            return;
+            return false;
         }
 
         double distSq = cleric.distanceToSqr(bestTarget);
@@ -2141,6 +2171,7 @@ public class KingdomNpcManager {
 
             data.putInt(TAG_HEAL_COOLDOWN, nextCd);
         }
+        return true;
     }
 
     private static void aggroMonstersOntoCitizens(ServerLevel overworld, KingdomData.Kingdom kingdom) {

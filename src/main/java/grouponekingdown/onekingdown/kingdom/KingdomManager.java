@@ -1022,8 +1022,10 @@ public class KingdomManager {
                 kingdom.level,
                 kingdom.currentTier,
                 kingdom.getTotalCitizens(),
-                kingdom.getMaxCitizens()
+                kingdom.getMaxCitizens(),
+                kingdom.deityOrdinal
         );
+
         PacketDistributor.sendToPlayer(player, payload);
     }
 

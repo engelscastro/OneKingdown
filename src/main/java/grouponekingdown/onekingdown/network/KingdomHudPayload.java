@@ -23,7 +23,8 @@ public record KingdomHudPayload(
         int level,
         int tier,
         int totalCitizens,
-        int maxCitizens
+        int maxCitizens,
+        int deityOrdinal
 ) implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<KingdomHudPayload> TYPE =
@@ -49,10 +50,12 @@ public record KingdomHudPayload(
         buf.writeInt(payload.tier);
         buf.writeInt(payload.totalCitizens);
         buf.writeInt(payload.maxCitizens);
+        buf.writeInt(payload.deityOrdinal);
     }
 
     private static KingdomHudPayload read(RegistryFriendlyByteBuf buf) {
         return new KingdomHudPayload(
+                buf.readInt(),
                 buf.readInt(),
                 buf.readInt(),
                 buf.readInt(),

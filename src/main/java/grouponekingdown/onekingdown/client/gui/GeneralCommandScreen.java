@@ -1,6 +1,8 @@
 package grouponekingdown.onekingdown.client.gui;
 
 import grouponekingdown.onekingdown.client.StructurePlacementManager;
+import grouponekingdown.onekingdown.kingdom.DeityPowerManager;
+import grouponekingdown.onekingdown.kingdom.KingdomDeity;
 import grouponekingdown.onekingdown.kingdom.KingdomHudPayload;
 import grouponekingdown.onekingdown.network.PlaceStructurePayload;
 import grouponekingdown.onekingdown.network.TroopCommandPayload;
@@ -16,21 +18,79 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class GeneralCommandScreen extends Screen {
-    private static final int PANEL_W = 324;
+    private static final int PANEL_W = 360;
+    private static final int PAD_X = 22;
+    private static final int CONTENT_W = PANEL_W - (PAD_X * 2); // 316 px exatos
     private static final int MAX_VISIBLE_ROWS = 6;
     private static final int ROW_HEIGHT = 24;
 
-    private boolean troopsTab = false;
-    private int groupSize = 0; // 0 = Todos os guardas
+    // Paleta RPG Medieval (Pergaminho, Couro, Bronze e Cera)
+    private static final int COL_BACKDROP        = 0x99080604;
+    private static final int COL_PARCHMENT_OUTER = 0xFFD9BC8C;
+    private static final int COL_PARCHMENT       = 0xFFEAD4A8;
+    private static final int COL_PARCHMENT_LIGHT = 0xFFF4E6C8;
+    private static final int COL_PARCHMENT_DARK  = 0xFFC7A46E;
+    private static final int COL_BORDER_DARK     = 0xFF4A2B13;
+    private static final int COL_BORDER_GOLD     = 0xFFB88A3D;
+    private static final int COL_WOOD            = 0xFF5E3418;
+    private static final int COL_WOOD_LIGHT      = 0xFF844D27;
+    private static final int COL_WOOD_DARK       = 0xFF361B0A;
+    private static final int COL_GOLD            = 0xFFE6BC53;
+    private static final int COL_GOLD_DARK       = 0xFF946B1C;
+    private static final int COL_CRIMSON         = 0xFF8F1D24;
+    private static final int COL_CRIMSON_HOVER   = 0xFFB0252E;
+    private static final int COL_CRIMSON_DARK    = 0xFF540E13;
+    private static final int COL_INK_TITLE       = 0xFF140E0A;
+    private static final int COL_INK_BODY        = 0xFF1E150F;
+    private static final int COL_INK_MUTED       = 0xFF3D2817;
+
+    private enum Tab {
+        STRUCTURES,
+        TROOPS,
+        DEITY
+    }
+
+    private enum ButtonStyle {
+        TAB,
+        SUB_TAB,
+        ITEM_ROW,
+        ACTION_PRIMARY,
+        ACTION_CRIMSON,
+        STEPPER
+    }
+
+    private record MedievalButton(
+            Button handle,
+            int x, int y, int w, int h,
+            String label,
+            String rightLabel,
+            ButtonStyle style,
+            boolean selected
+    ) {}
+
+    private final List<MedievalButton> customButtons = new ArrayList<>();
+
+    private Tab activeTab = Tab.STRUCTURES;
+    private int selectedStructureEra = 1;    // 1..4 = Era especifica, 0 = Todas
+    private String selectedTarget = "GUARD"; // GUARD, CLERIC, HERO, ALL
+    private int groupSize = 0;               // 0 = Todos do tipo selecionado
     private int scrollOffset = 0;
 
     public GeneralCommandScreen() {
-        super(Component.literal("Comandos do General"));
+        super(Component.literal("Pergaminho Real"));
     }
 
     private int getCurrentTier() {
         KingdomHudPayload hud = KingdomHudPayload.clientState;
         return (hud != null) ? Math.max(1, hud.tier()) : 1;
+    }
+
+    private KingdomDeity getCurrentDeity() {
+        KingdomHudPayload hud = KingdomHudPayload.clientState;
+        KingdomDeity[] values = KingdomDeity.values();
+        int ord = (hud != null) ? hud.deityOrdinal() : 0;
+        if (ord < 0 || ord >= values.length) ord = 0;
+        return values[ord];
     }
 
     private boolean isCreativeMode() {
@@ -43,7 +103,11 @@ public class GeneralCommandScreen extends Screen {
         int tier = getCurrentTier();
         List<BuildableStructure> visible = new ArrayList<>();
         for (BuildableStructure structure : BuildableStructure.values()) {
-            if (creative || structure.isUnlockedFor(tier)) {
+            if (!creative && !structure.isUnlockedFor(tier)) {
+                continue;
+            }
+            if (selectedStructureEra == 0
+                    || (selectedStructureEra == 4 ? structure.requiredTier >= 4 : structure.requiredTier == selectedStructureEra)) {
                 visible.add(structure);
             }
         }
@@ -54,108 +118,209 @@ public class GeneralCommandScreen extends Screen {
         return Math.max(0, totalItems - MAX_VISIBLE_ROWS);
     }
 
+    private Button addMedievalButton(int x, int y, int w, int h, String label, String rightLabel,
+                                     ButtonStyle style, boolean selected, boolean active, Runnable action) {
+        Button btn = Button.builder(Component.empty(), b -> action.run())
+                .bounds(x, y, w, h)
+                .build();
+        btn.active = active;
+        this.addRenderableWidget(btn);
+        this.customButtons.add(new MedievalButton(btn, x, y, w, h, label, rightLabel, style, selected));
+        return btn;
+    }
+
     @Override
     protected void init() {
         this.clearWidgets();
+        this.customButtons.clear();
+
         int panelH = getPanelHeight();
         int left = (this.width - PANEL_W) / 2;
-        int top = Math.max(20, (this.height - panelH) / 2);
+        int top = Math.max(14, (this.height - panelH) / 2);
+        int contentLeft = left + PAD_X;
 
-        // Abas: Estruturas | Tropas
-        int tabW = (PANEL_W - 34) / 2;
-        Button structTabBtn = Button.builder(Component.literal("Estruturas"), btn -> {
-            this.troopsTab = false;
-            this.init();
-        }).bounds(left + 14, top + 28, tabW, 18).build();
-        structTabBtn.active = this.troopsTab;
-        this.addRenderableWidget(structTabBtn);
+        // 3 Abas: 102 + 5 + 102 + 5 + 102 = 316 px exatos
+        int tabY = top + 36;
+        int tabGap = 5;
+        int tabW = 102;
 
-        Button troopsTabBtn = Button.builder(Component.literal("Tropas"), btn -> {
-            this.troopsTab = true;
-            this.init();
-        }).bounds(left + 20 + tabW, top + 28, tabW, 18).build();
-        troopsTabBtn.active = !this.troopsTab;
-        this.addRenderableWidget(troopsTabBtn);
-
-        if (!this.troopsTab) {
-            int tier = getCurrentTier();
-            List<BuildableStructure> visibleStructures = getVisibleStructures();
-            int maxScroll = getMaxScroll(visibleStructures.size());
-            if (scrollOffset > maxScroll) scrollOffset = maxScroll;
-            if (scrollOffset < 0) scrollOffset = 0;
-
-            boolean hasScroll = maxScroll > 0;
-            int btnWidth = hasScroll ? (PANEL_W - 40) : (PANEL_W - 28);
-            int endIdx = Math.min(visibleStructures.size(), scrollOffset + MAX_VISIBLE_ROWS);
-
-            for (int i = scrollOffset; i < endIdx; i++) {
-                BuildableStructure structure = visibleStructures.get(i);
-                int rowIndex = i - scrollOffset;
-                int rowY = top + 66 + (rowIndex * ROW_HEIGHT);
-                int woodCost = structure.getWoodCost(tier);
-                int oreCost = structure.getOreCost(tier);
-                String costPart = oreCost > 0
-                        ? "Mad:" + woodCost + " Min:" + oreCost
-                        : "Mad:" + woodCost;
-                String label = "[Era " + structure.requiredTier + "] " + structure.displayName
-                        + " | " + costPart + " (" + structure.buildTimeSeconds + "s)";
-
-                this.addRenderableWidget(Button.builder(Component.literal(label), btn -> {
-                    if (structure.perimeterWall) {
-                        ClientPacketDistributor.sendToServer(new PlaceStructurePayload(structure.ordinal(), 0, 0, 0, 0));
-                    } else {
-                        StructurePlacementManager.startPlacing(structure);
-                    }
-                    this.onClose();
-                }).bounds(left + 14, rowY, btnWidth, 20).build());
-            }
-        } else {
-            int rowY = top + 56;
-
-            // Seletor de grupo: [-] [Todos / N] [+]
-            this.addRenderableWidget(Button.builder(Component.literal("-"), btn -> {
-                if (groupSize > 0) {
-                    groupSize--;
+        addMedievalButton(contentLeft, tabY, tabW, 18, "Estruturas", null,
+                ButtonStyle.TAB, this.activeTab == Tab.STRUCTURES, this.activeTab != Tab.STRUCTURES, () -> {
+                    this.activeTab = Tab.STRUCTURES;
                     this.init();
-                }
-            }).bounds(left + PANEL_W - 86, rowY, 20, 18).build());
+                });
 
-            this.addRenderableWidget(Button.builder(Component.literal("+"), btn -> {
-                if (groupSize < 20) {
-                    groupSize++;
+        addMedievalButton(contentLeft + tabW + tabGap, tabY, tabW, 18, "Tropas", null,
+                ButtonStyle.TAB, this.activeTab == Tab.TROOPS, this.activeTab != Tab.TROOPS, () -> {
+                    this.activeTab = Tab.TROOPS;
                     this.init();
-                }
-            }).bounds(left + PANEL_W - 34, rowY, 20, 18).build());
+                });
 
-            // 4 Ordens Taticas
-            this.addRenderableWidget(Button.builder(Component.literal("Ir ao Rei (Escolta)"), btn -> {
-                ClientPacketDistributor.sendToServer(new TroopCommandPayload("KING", groupSize));
-                this.onClose();
-            }).bounds(left + 14, rowY + 26, PANEL_W - 28, 20).build());
+        addMedievalButton(contentLeft + (tabW + tabGap) * 2, tabY, tabW, 18, "Divindade", null,
+                ButtonStyle.TAB, this.activeTab == Tab.DEITY, this.activeTab != Tab.DEITY, () -> {
+                    this.activeTab = Tab.DEITY;
+                    this.init();
+                });
 
-            this.addRenderableWidget(Button.builder(Component.literal("Ir ate o General (Posicao)"), btn -> {
-                ClientPacketDistributor.sendToServer(new TroopCommandPayload("GOTO_GENERAL", groupSize));
-                this.onClose();
-            }).bounds(left + 14, rowY + 50, PANEL_W - 28, 20).build());
-
-            this.addRenderableWidget(Button.builder(Component.literal("Seguir o General (Continuo)"), btn -> {
-                ClientPacketDistributor.sendToServer(new TroopCommandPayload("FOLLOW_GENERAL", groupSize));
-                this.onClose();
-            }).bounds(left + 14, rowY + 74, PANEL_W - 28, 20).build());
-
-            this.addRenderableWidget(Button.builder(Component.literal("Cercar o Reino (Patrulha)"), btn -> {
-                ClientPacketDistributor.sendToServer(new TroopCommandPayload("SURROUND", groupSize));
-                this.onClose();
-            }).bounds(left + 14, rowY + 98, PANEL_W - 28, 20).build());
+        switch (this.activeTab) {
+            case STRUCTURES -> initStructuresTab(contentLeft, top);
+            case TROOPS -> initTroopsTab(contentLeft, top);
+            case DEITY -> initDeityTab(contentLeft, top, panelH);
         }
 
-        this.addRenderableWidget(Button.builder(Component.literal("Fechar"), btn -> this.onClose())
-                .bounds(left + 95, top + panelH - 26, PANEL_W - 190, 18).build());
+        // Botao Fechar em estilo selo carmesim centralizado
+        int closeW = 112;
+        addMedievalButton(left + (PANEL_W - closeW) / 2, top + panelH - 35, closeW, 18,
+                "Fechar Pergaminho", null, ButtonStyle.ACTION_CRIMSON, false, true, this::onClose);
+    }
+
+    private void initStructuresTab(int contentLeft, int top) {
+        // 5 sub-abas de Era: 60 * 5 + 4 * 4 = 316 px exatos
+        int eraY = top + 60;
+        int gap = 4;
+        int eraW = 60;
+        int[] eraValues = {1, 2, 3, 4, 0};
+        String[] eraLabels = {"Era 1", "Era 2", "Era 3", "Era 4", "Todas"};
+
+        for (int i = 0; i < eraValues.length; i++) {
+            int eraVal = eraValues[i];
+            boolean isSel = (eraVal == this.selectedStructureEra);
+            addMedievalButton(contentLeft + i * (eraW + gap), eraY, eraW, 18,
+                    eraLabels[i], null, ButtonStyle.SUB_TAB, isSel, !isSel, () -> {
+                        this.selectedStructureEra = eraVal;
+                        this.scrollOffset = 0;
+                        this.init();
+                    });
+        }
+
+        int tier = getCurrentTier();
+        List<BuildableStructure> visibleStructures = getVisibleStructures();
+        int maxScroll = getMaxScroll(visibleStructures.size());
+        if (scrollOffset > maxScroll) scrollOffset = maxScroll;
+        if (scrollOffset < 0) scrollOffset = 0;
+
+        boolean hasScroll = maxScroll > 0;
+        int btnWidth = hasScroll ? (CONTENT_W - 12) : CONTENT_W;
+        int endIdx = Math.min(visibleStructures.size(), scrollOffset + MAX_VISIBLE_ROWS);
+
+        for (int i = scrollOffset; i < endIdx; i++) {
+            BuildableStructure structure = visibleStructures.get(i);
+            int rowIndex = i - scrollOffset;
+            int rowY = top + 98 + (rowIndex * ROW_HEIGHT);
+            int woodCost = structure.getWoodCost(tier);
+            int oreCost = structure.getOreCost(tier);
+
+            String leftText = (selectedStructureEra == 0)
+                    ? "◆ " + structure.displayName + " (Era " + structure.requiredTier + ")"
+                    : "◆ " + structure.displayName;
+            String rightText = (oreCost > 0 ? "Mad " + woodCost + " · Min " + oreCost : "Mad " + woodCost)
+                    + " · " + structure.buildTimeSeconds + "s";
+
+            addMedievalButton(contentLeft, rowY, btnWidth, 20, leftText, rightText,
+                    ButtonStyle.ITEM_ROW, false, true, () -> {
+                        if (structure.perimeterWall) {
+                            ClientPacketDistributor.sendToServer(new PlaceStructurePayload(structure.ordinal(), 0, 0, 0, 0));
+                        } else {
+                            StructurePlacementManager.startPlacing(structure);
+                        }
+                        this.onClose();
+                    });
+        }
+    }
+
+    private void initTroopsTab(int contentLeft, int top) {
+        // 4 seletores: 76 * 4 + 4 * 3 = 316 px exatos
+        int targetY = top + 62;
+        int gap = 4;
+        int targetW = 76;
+        String[] keys = {"GUARD", "CLERIC", "HERO", "ALL"};
+        String[] labels = {"Guardas", "Clérigos", "Herói", "Todos"};
+
+        for (int i = 0; i < keys.length; i++) {
+            String key = keys[i];
+            boolean isSel = key.equals(this.selectedTarget);
+            addMedievalButton(contentLeft + i * (targetW + gap), targetY, targetW, 18,
+                    labels[i], null, ButtonStyle.SUB_TAB, isSel, !isSel, () -> {
+                        this.selectedTarget = key;
+                        this.init();
+                    });
+        }
+
+        // Seletor [-] [valor] [+]
+        int rowY = top + 88;
+        int contentRight = contentLeft + CONTENT_W;
+        boolean isHeroOnly = "HERO".equals(this.selectedTarget);
+
+        addMedievalButton(contentRight - 82, rowY, 20, 18, "−", null,
+                ButtonStyle.STEPPER, false, !isHeroOnly && groupSize > 0, () -> {
+                    if (groupSize > 0) {
+                        groupSize--;
+                        this.init();
+                    }
+                });
+
+        addMedievalButton(contentRight - 20, rowY, 20, 18, "+", null,
+                ButtonStyle.STEPPER, false, !isHeroOnly && groupSize < 20, () -> {
+                    if (groupSize < 20) {
+                        groupSize++;
+                        this.init();
+                    }
+                });
+
+        // 4 Ordens Taticas alinhadas
+        int effectiveSize = isHeroOnly ? 1 : groupSize;
+        int ordersStartY = top + 114;
+
+        addMedievalButton(contentLeft, ordersStartY, CONTENT_W, 20,
+                "✦ Ir ao Rei", "Escolta Real", ButtonStyle.ITEM_ROW, false, true, () -> {
+                    ClientPacketDistributor.sendToServer(new TroopCommandPayload("KING", effectiveSize, selectedTarget));
+                    this.onClose();
+                });
+
+        addMedievalButton(contentLeft, ordersStartY + 24, CONTENT_W, 20,
+                "✦ Ir até o General", "Avançar Posição", ButtonStyle.ITEM_ROW, false, true, () -> {
+                    ClientPacketDistributor.sendToServer(new TroopCommandPayload("GOTO_GENERAL", effectiveSize, selectedTarget));
+                    this.onClose();
+                });
+
+        addMedievalButton(contentLeft, ordersStartY + 48, CONTENT_W, 20,
+                "✦ Seguir o General", "Formação Contínua", ButtonStyle.ITEM_ROW, false, true, () -> {
+                    ClientPacketDistributor.sendToServer(new TroopCommandPayload("FOLLOW_GENERAL", effectiveSize, selectedTarget));
+                    this.onClose();
+                });
+
+        addMedievalButton(contentLeft, ordersStartY + 72, CONTENT_W, 20,
+                "✦ Cercar o Reino", "Patrulha de Muralha", ButtonStyle.ITEM_ROW, false, true, () -> {
+                    ClientPacketDistributor.sendToServer(new TroopCommandPayload("SURROUND", effectiveSize, selectedTarget));
+                    this.onClose();
+                });
+    }
+
+    private void initDeityTab(int contentLeft, int top, int panelH) {
+        int tier = getCurrentTier();
+        boolean canUsePower = isCreativeMode() || tier >= 4;
+        int actionY = top + panelH - 61;
+        int gap = 8;
+        int halfW = (CONTENT_W - gap) / 2; // 154 px exatos cada
+
+        addMedievalButton(contentLeft, actionY, halfW, 20,
+                canUsePower ? "✦ Ativar Poder (Era 4)" : "Poder (Era 4)", null,
+                ButtonStyle.ACTION_PRIMARY, false, canUsePower, () -> {
+                    ClientPacketDistributor.sendToServer(new TroopCommandPayload("DEITY_POWER", 0, "ALL"));
+                    this.onClose();
+                });
+
+        addMedievalButton(contentLeft + halfW + gap, actionY, halfW, 20,
+                "✦ Chamar Herói", null,
+                ButtonStyle.ACTION_PRIMARY, false, true, () -> {
+                    ClientPacketDistributor.sendToServer(new TroopCommandPayload("CALL_HERO", 1, "HERO"));
+                    this.onClose();
+                });
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (!this.troopsTab) {
+        if (this.activeTab == Tab.STRUCTURES) {
             int maxScroll = getMaxScroll(getVisibleStructures().size());
             if (maxScroll > 0) {
                 int nextOffset = scrollOffset - (int) Math.signum(scrollY);
@@ -171,56 +336,310 @@ public class GeneralCommandScreen extends Screen {
     }
 
     private int getPanelHeight() {
-        if (this.troopsTab) {
-            return 208;
+        return switch (this.activeTab) {
+            case TROOPS -> 252;
+            case DEITY -> 276;
+            case STRUCTURES -> {
+                int visibleCount = Math.max(1, Math.min(MAX_VISIBLE_ROWS, getVisibleStructures().size()));
+                yield 144 + (visibleCount * ROW_HEIGHT);
+            }
+        };
+    }
+
+    private List<String> wrapText(String text, int maxWidth) {
+        List<String> lines = new ArrayList<>();
+        if (text == null || text.isEmpty()) return lines;
+        String[] words = text.split(" ");
+        StringBuilder current = new StringBuilder();
+        for (String word : words) {
+            String candidate = current.isEmpty() ? word : current + " " + word;
+            if (this.font.width(candidate) <= maxWidth) {
+                current.setLength(0);
+                current.append(candidate);
+            } else {
+                if (!current.isEmpty()) {
+                    lines.add(current.toString());
+                }
+                current.setLength(0);
+                current.append(word);
+            }
         }
-        int visibleCount = Math.max(1, Math.min(MAX_VISIBLE_ROWS, getVisibleStructures().size()));
-        return 100 + (visibleCount * ROW_HEIGHT);
+        if (!current.isEmpty()) {
+            lines.add(current.toString());
+        }
+        return lines;
+    }
+
+    private void drawScaledText(GuiGraphicsExtractor gui, String text, float x, float y, float scale, int color, boolean shadow) {
+        gui.pose().pushMatrix();
+        gui.pose().translate(x, y);
+        gui.pose().scale(scale, scale);
+        gui.text(this.font, text, 0, 0, color, shadow);
+        gui.pose().popMatrix();
+    }
+
+    private void drawScaledText(GuiGraphicsExtractor gui, String text, float x, float y, float scale, int color) {
+        drawScaledText(gui, text, x, y, scale, color, false);
+    }
+
+    private void drawScaledCenteredText(GuiGraphicsExtractor gui, String text, float centerX, float y, float scale, int color, boolean shadow) {
+        float w = this.font.width(text) * scale;
+        drawScaledText(gui, text, centerX - (w / 2.0f), y, scale, color, shadow);
+    }
+
+    private void drawScaledCenteredText(GuiGraphicsExtractor gui, String text, float centerX, float y, float scale, int color) {
+        drawScaledCenteredText(gui, text, centerX, y, scale, color, false);
+    }
+
+    private void drawScaledRightText(GuiGraphicsExtractor gui, String text, float rightX, float y, float scale, int color) {
+        float w = this.font.width(text) * scale;
+        drawScaledText(gui, text, rightX - w, y, scale, color, false);
+    }
+
+    private void renderParchmentBackground(GuiGraphicsExtractor gui, int left, int top, int panelW, int panelH) {
+        int bodyTop = top + 10;
+        int bodyBottom = top + panelH - 10;
+
+        // Sombra suave projetada
+        gui.fill(left + 5, bodyTop + 4, left + panelW + 5, bodyBottom + 4, 0x66000000);
+
+        // Folha do pergaminho em 3 camadas
+        gui.fill(left, bodyTop, left + panelW, bodyBottom, COL_PARCHMENT_OUTER);
+        gui.fill(left + 3, bodyTop + 2, left + panelW - 3, bodyBottom - 2, COL_PARCHMENT);
+        gui.fill(left + 9, bodyTop + 6, left + panelW - 9, bodyBottom - 6, COL_PARCHMENT_LIGHT);
+
+        // Borda dupla (madeira escura + filete dourado)
+        gui.outline(left, bodyTop, panelW, bodyBottom - bodyTop, COL_BORDER_DARK);
+        gui.outline(left + 6, bodyTop + 4, panelW - 12, (bodyBottom - bodyTop) - 8, COL_BORDER_GOLD);
+
+        // Cantoneiras douradas nos 4 cantos internos
+        drawCornerOrnament(gui, left + 8, bodyTop + 6);
+        drawCornerOrnament(gui, left + panelW - 12, bodyTop + 6);
+        drawCornerOrnament(gui, left + 8, bodyBottom - 10);
+        drawCornerOrnament(gui, left + panelW - 12, bodyBottom - 10);
+
+        // Rolos de madeira superior e inferior com ponteiras de ouro
+        drawScrollRoller(gui, left - 10, top, panelW + 20, 12);
+        drawScrollRoller(gui, left - 10, top + panelH - 12, panelW + 20, 12);
+
+        // Divisoria ornamental abaixo do titulo
+        int divY = top + 30;
+        gui.horizontalLine(left + PAD_X, left + panelW - PAD_X - 1, divY, COL_BORDER_GOLD);
+        gui.fill(left + panelW / 2 - 2, divY - 1, left + panelW / 2 + 2, divY + 2, COL_GOLD_DARK);
+    }
+
+    private void drawCornerOrnament(GuiGraphicsExtractor gui, int x, int y) {
+        gui.fill(x, y, x + 4, y + 4, COL_GOLD_DARK);
+        gui.fill(x + 1, y + 1, x + 3, y + 3, COL_GOLD);
+    }
+
+    private void drawScrollRoller(GuiGraphicsExtractor gui, int x, int y, int w, int h) {
+        gui.fill(x + 9, y, x + w - 9, y + h, COL_WOOD);
+        gui.fill(x + 9, y + 2, x + w - 9, y + 5, COL_WOOD_LIGHT);
+        gui.fill(x + 9, y + h - 3, x + w - 9, y + h, COL_WOOD_DARK);
+        gui.outline(x + 9, y, w - 18, h, COL_WOOD_DARK);
+
+        // Ponteiras douradas com anel
+        gui.fill(x, y + 1, x + 10, y + h - 1, COL_GOLD);
+        gui.fill(x + 2, y + 2, x + 8, y + 4, 0xFFFFE79A);
+        gui.outline(x, y + 1, 10, h - 2, COL_GOLD_DARK);
+
+        gui.fill(x + w - 10, y + 1, x + w, y + h - 1, COL_GOLD);
+        gui.fill(x + w - 8, y + 2, x + w - 2, y + 4, 0xFFFFE79A);
+        gui.outline(x + w - 10, y + 1, 10, h - 2, COL_GOLD_DARK);
+    }
+
+    private void renderMedievalButton(GuiGraphicsExtractor gui, MedievalButton mb) {
+        boolean hovered = mb.handle.isHovered() && mb.handle.active;
+        boolean active = mb.handle.active;
+        int x = mb.x;
+        int y = mb.y;
+        int w = mb.w;
+        int h = mb.h;
+
+        switch (mb.style) {
+            case TAB -> {
+                int bg = mb.selected ? COL_WOOD : (hovered ? COL_PARCHMENT_DARK : COL_PARCHMENT_OUTER);
+                int border = mb.selected ? COL_GOLD_DARK : COL_BORDER_DARK;
+                int textCol = mb.selected ? 0xFFFFE79A : COL_INK_TITLE;
+                gui.fill(x, y, x + w, y + h, bg);
+                gui.outline(x, y, w, h, border);
+                if (mb.selected) {
+                    gui.horizontalLine(x + 2, x + w - 3, y + h - 2, COL_GOLD);
+                }
+                drawScaledCenteredText(gui, mb.label, x + w / 2.0f, y + 5.5f, 0.86f, textCol, mb.selected);
+            }
+            case SUB_TAB -> {
+                int bg = mb.selected ? COL_CRIMSON : (hovered ? COL_PARCHMENT_DARK : COL_PARCHMENT);
+                int border = mb.selected ? COL_GOLD_DARK : COL_BORDER_GOLD;
+                int textCol = mb.selected ? 0xFFFFF3D6 : COL_INK_BODY;
+                gui.fill(x, y, x + w, y + h, bg);
+                gui.outline(x, y, w, h, border);
+                drawScaledCenteredText(gui, mb.label, x + w / 2.0f, y + 5.5f, 0.84f, textCol, mb.selected);
+            }
+            case ITEM_ROW -> {
+                int bg = hovered ? 0xFFE6C68A : 0xFFEEDAB2;
+                int border = hovered ? COL_BORDER_DARK : COL_BORDER_GOLD;
+                gui.fill(x, y, x + w, y + h, bg);
+                gui.outline(x, y, w, h, border);
+                gui.fill(x + 1, y + 1, x + 4, y + h - 1, hovered ? COL_CRIMSON : COL_GOLD_DARK);
+
+                drawScaledText(gui, mb.label, x + 8, y + 6.5f, 0.84f, COL_INK_TITLE);
+                if (mb.rightLabel != null && !mb.rightLabel.isEmpty()) {
+                    drawScaledRightText(gui, mb.rightLabel, x + w - 7, y + 6.5f, 0.80f, COL_INK_MUTED);
+                }
+            }
+            case ACTION_PRIMARY -> {
+                int bg = !active ? 0xFF9C8A70 : (hovered ? COL_WOOD_LIGHT : COL_WOOD);
+                int border = !active ? COL_INK_MUTED : COL_GOLD;
+                int textCol = !active ? 0xFF2B1F16 : 0xFFFFE79A;
+                gui.fill(x, y, x + w, y + h, bg);
+                gui.outline(x, y, w, h, border);
+                drawScaledCenteredText(gui, mb.label, x + w / 2.0f, y + 6.5f, 0.84f, textCol, active);
+            }
+            case ACTION_CRIMSON -> {
+                int bg = hovered ? COL_CRIMSON_HOVER : COL_CRIMSON;
+                gui.fill(x, y, x + w, y + h, bg);
+                gui.outline(x, y, w, h, COL_CRIMSON_DARK);
+                gui.outline(x + 1, y + 1, w - 2, h - 2, COL_GOLD_DARK);
+                drawScaledCenteredText(gui, mb.label, x + w / 2.0f, y + 5.5f, 0.82f, 0xFFFFF2D6, true);
+            }
+            case STEPPER -> {
+                int bg = !active ? COL_PARCHMENT_OUTER : (hovered ? COL_WOOD_LIGHT : COL_WOOD);
+                int border = !active ? COL_BORDER_GOLD : COL_GOLD_DARK;
+                int textCol = !active ? COL_INK_MUTED : 0xFFFFE79A;
+                gui.fill(x, y, x + w, y + h, bg);
+                gui.outline(x, y, w, h, border);
+                drawScaledCenteredText(gui, mb.label, x + w / 2.0f, y + 5.0f, 0.90f, textCol, active);
+            }
+        }
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor gui, int mouseX, int mouseY, float partialTick) {
         int panelH = getPanelHeight();
         int left = (this.width - PANEL_W) / 2;
-        int top = Math.max(20, (this.height - panelH) / 2);
+        int top = Math.max(14, (this.height - panelH) / 2);
+        int contentLeft = left + PAD_X;
 
-        gui.fill(0, 0, this.width, this.height, 0x880D0D12);
-        gui.fill(left, top, left + PANEL_W, top + panelH, 0xEE1B1E26);
-        gui.outline(left, top, left + PANEL_W, top + panelH, 0xFF3399FF);
+        gui.fill(0, 0, this.width, this.height, COL_BACKDROP);
+        renderParchmentBackground(gui, left, top, PANEL_W, panelH);
 
-        String title = this.troopsTab ? "Comandos do General - Tropas" : "Comandos do General - Estruturas";
-        gui.centeredText(this.font, title, this.width / 2, top + 10, 0xFF55CCFF);
+        String title = switch (this.activeTab) {
+            case STRUCTURES -> "✦  CRÔNICA DE OBRAS DO REINO  ✦";
+            case TROOPS -> "✦  ORDENS DE GUERRA DO GENERAL  ✦";
+            case DEITY -> "✦  ALTAR DA DIVINDADE REAL  ✦";
+        };
+        drawScaledCenteredText(gui, title, this.width / 2.0f, top + 18.0f, 0.94f, COL_INK_TITLE);
 
-        if (!this.troopsTab) {
-            int tier = getCurrentTier();
-            String info = isCreativeMode()
-                    ? "Criativo | Todas as estruturas liberadas (Era " + tier + ")"
-                    : "Sobrevivencia | Estruturas ate Era " + tier + " (Inventario + Baus)";
-            gui.centeredText(this.font, info, this.width / 2, top + 52, 0xFFFFD700);
-
-            // Barra de rolagem visual
-            List<BuildableStructure> visibleStructures = getVisibleStructures();
-            int total = visibleStructures.size();
-            int maxScroll = getMaxScroll(total);
-            if (maxScroll > 0) {
-                int trackX = left + PANEL_W - 20;
-                int trackY = top + 66;
-                int trackW = 6;
-                int trackH = (MAX_VISIBLE_ROWS * ROW_HEIGHT) - 4;
-
-                gui.fill(trackX, trackY, trackX + trackW, trackY + trackH, 0xFF10131A);
-
-                int thumbH = Math.max(20, (int) ((double) MAX_VISIBLE_ROWS / total * trackH));
-                int thumbY = trackY + (int) ((double) scrollOffset / maxScroll * (trackH - thumbH));
-                gui.fill(trackX, thumbY, trackX + trackW, thumbY + thumbH, 0xFF3399FF);
-            }
-        } else {
-            int rowY = top + 61;
-            gui.text(this.font, "Grupo de Guardas:", left + 14, rowY, 0xFFFFFFFF);
-            String groupLabel = (groupSize == 0) ? "Todos" : String.valueOf(groupSize);
-            gui.centeredText(this.font, groupLabel, left + PANEL_W - 50, rowY, 0xFFFFD700);
+        switch (this.activeTab) {
+            case STRUCTURES -> renderStructuresInfo(gui, contentLeft, top);
+            case TROOPS -> renderTroopsInfo(gui, contentLeft, top);
+            case DEITY -> renderDeityInfo(gui, contentLeft, top);
         }
 
-        super.extractRenderState(gui, mouseX, mouseY, partialTick);
+        // Renderiza todos os botoes no estilo medieval (sem chamar super.extractRenderState)
+        for (MedievalButton mb : this.customButtons) {
+            renderMedievalButton(gui, mb);
+        }
+    }
+
+    private void renderStructuresInfo(GuiGraphicsExtractor gui, int contentLeft, int top) {
+        int tier = getCurrentTier();
+        String info = isCreativeMode()
+                ? "Modo Criativo · Todas as estruturas liberadas (Era " + tier + ")"
+                : "Era " + tier + " · Recursos usados do Inventário e Baús do Reino";
+        drawScaledCenteredText(gui, info, this.width / 2.0f, top + 84.0f, 0.80f, COL_INK_MUTED);
+
+        List<BuildableStructure> visibleStructures = getVisibleStructures();
+        int total = visibleStructures.size();
+        if (total == 0) {
+            String emptyMsg = (selectedStructureEra > 0)
+                    ? "Nenhuma estrutura liberada na Era " + selectedStructureEra + " (atual: Era " + tier + ")."
+                    : "Nenhuma estrutura disponível.";
+            drawScaledCenteredText(gui, emptyMsg, this.width / 2.0f, top + 104.0f, 0.82f, COL_INK_MUTED);
+            return;
+        }
+
+        int maxScroll = getMaxScroll(total);
+        if (maxScroll > 0) {
+            int trackX = contentLeft + CONTENT_W - 7;
+            int trackY = top + 98;
+            int trackW = 7;
+            int trackH = (MAX_VISIBLE_ROWS * ROW_HEIGHT) - 4;
+
+            gui.fill(trackX, trackY, trackX + trackW, trackY + trackH, COL_PARCHMENT_OUTER);
+            gui.outline(trackX, trackY, trackW, trackH, COL_BORDER_GOLD);
+
+            int thumbH = Math.max(20, (int) ((double) MAX_VISIBLE_ROWS / total * (trackH - 2)));
+            int thumbY = trackY + 1 + (int) ((double) scrollOffset / maxScroll * (trackH - 2 - thumbH));
+            gui.fill(trackX + 1, thumbY, trackX + trackW - 1, thumbY + thumbH, COL_WOOD);
+        }
+    }
+
+    private void renderTroopsInfo(GuiGraphicsExtractor gui, int contentLeft, int top) {
+        int rowY = top + 88;
+        int contentRight = contentLeft + CONTENT_W;
+        String targetName = switch (this.selectedTarget) {
+            case "GUARD" -> "Guardas";
+            case "CLERIC" -> "Clérigos";
+            case "HERO" -> "Herói";
+            default -> "Todos Combatentes";
+        };
+        drawScaledText(gui, "Efetivo destacado (" + targetName + "):", contentLeft + 2, rowY + 5.5f, 0.84f, COL_INK_TITLE);
+
+        // Caixa alinhada entre [-] e [+]
+        int boxX = contentRight - 60;
+        int boxW = 38;
+        gui.fill(boxX, rowY, boxX + boxW, rowY + 18, 0xFFEEDAB2);
+        gui.outline(boxX, rowY, boxW, 18, COL_BORDER_GOLD);
+
+        String groupLabel = "HERO".equals(this.selectedTarget)
+                ? "1"
+                : (groupSize == 0 ? "Todos" : String.valueOf(groupSize));
+        drawScaledCenteredText(gui, groupLabel, boxX + boxW / 2.0f, rowY + 5.5f, 0.84f, COL_INK_TITLE);
+    }
+
+    private void renderDeityInfo(GuiGraphicsExtractor gui, int contentLeft, int top) {
+        KingdomDeity deity = getCurrentDeity();
+        int tier = getCurrentTier();
+
+        // Cartucho da Divindade
+        int headerY = top + 58;
+        gui.fill(contentLeft, headerY, contentLeft + CONTENT_W, headerY + 28, COL_WOOD);
+        gui.outline(contentLeft, headerY, CONTENT_W, 28, COL_GOLD_DARK);
+
+        String header = deity.displayName + " — " + deity.domain + " (Era " + tier + ")";
+        drawScaledCenteredText(gui, header, this.width / 2.0f, headerY + 5.0f, 0.88f, 0xFFFFE79A, true);
+
+        String heroLine = "Herói Consagrado: " + DeityPowerManager.getHeroTitle(deity);
+        drawScaledCenteredText(gui, heroLine, this.width / 2.0f, headerY + 16.5f, 0.80f, 0xFFE8D7B5, true);
+
+        int y = headerY + 33;
+        float bodyScale = 0.80f;
+        int maxTextW = (int) ((CONTENT_W - 16) / bodyScale);
+
+        for (int era = 1; era <= 4; era++) {
+            boolean unlocked = (tier >= era) || isCreativeMode();
+            int bgColor = unlocked ? 0xFFE7D6AD : 0xFFDFC798;
+            int borderColor = unlocked ? COL_BORDER_DARK : COL_BORDER_GOLD;
+            int stripeColor = unlocked ? 0xFF2F7D4A : COL_INK_MUTED;
+            int textColor = unlocked ? COL_INK_TITLE : COL_INK_MUTED;
+            String badge = unlocked ? "[ATIVA · Era " + era + "] " : "[Bloqueada · Era " + era + "] ";
+
+            List<String> lines = wrapText(badge + deity.getEraDescription(era), maxTextW);
+            int visibleLines = Math.min(2, lines.size());
+            int cardH = 8 + (visibleLines * 9);
+
+            gui.fill(contentLeft, y, contentLeft + CONTENT_W, y + cardH, bgColor);
+            gui.outline(contentLeft, y, CONTENT_W, cardH, borderColor);
+            gui.fill(contentLeft + 1, y + 1, contentLeft + 4, y + cardH - 1, stripeColor);
+
+            for (int l = 0; l < visibleLines; l++) {
+                drawScaledText(gui, lines.get(l), contentLeft + 8, y + 4.5f + (l * 9), bodyScale, textColor);
+            }
+
+            y += cardH + 4;
+        }
     }
 }
