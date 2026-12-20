@@ -60,7 +60,8 @@ public class ProgressiveStructureBuilder {
                  MINA_NV1, MINA_NV2, MINA_NV3,
                  CARPENTER_NV1, CARPENTER_NV2, CARPENTER_NV3,
                  HOUSE_NV1,
-                 IGREJA_NV1, IGREJA_NV2 -> Direction.NORTH;
+                 IGREJA_NV1, IGREJA_NV2,
+                 TORRE_MAGO -> Direction.NORTH;
             default -> Direction.SOUTH;
         };
     }
@@ -322,6 +323,7 @@ public class ProgressiveStructureBuilder {
     private static void onJobCompleted(ServerLevel level, ConstructionJob job, Mob builderNpc) {
         ServerPlayer player = level.getServer().getPlayerList().getPlayer(job.ownerPlayerUuid);
         boolean churchCompleted = false;
+        boolean mageTowerCompleted = false;
 
         if (!job.isWallJob && job.structure != null) {
             if (job.structure == BuildableStructure.TORRE_VIGIA_NV2) {
@@ -346,7 +348,6 @@ public class ProgressiveStructureBuilder {
                             int frontOffset = (job.structure == BuildableStructure.MINA_NV1) ? 8
                                     : (job.structure == BuildableStructure.MINA_NV2 ? 11 : 13);
 
-                            // Escava a mina na mesma orientacao em que foi construida (de frente para o player)
                             CastleStructureBuilder.tryPlaceMineNbt(level, job.structure.nbtName, center, job.rotation, above);
                             CastleStructureBuilder.removeChestsInArea(level, center, 16, 24);
 
@@ -385,7 +386,6 @@ public class ProgressiveStructureBuilder {
                             modified = true;
                         }
                         case IGREJA_NV1, IGREJA_NV2 -> {
-                            // Mestre Clerigo nasce dentro da igreja, olhando para a porta
                             BlockPos insidePos = KingdomNpcManager.findSafeChurchInteriorPos(level, center);
 
                             if (!kingdom.hasChurch) {
@@ -397,6 +397,19 @@ public class ProgressiveStructureBuilder {
                                         KingdomNpcManager.ROLE_CLERIC_MASTER, "§d§lMestre Clérigo", insidePos, npcYaw);
                             }
                             churchCompleted = true;
+                            modified = true;
+                        }
+                        case TORRE_MAGO -> {
+                            BlockPos insidePos = KingdomNpcManager.findSafeChurchInteriorPos(level, center);
+
+                            if (!kingdom.hasMageTower) {
+                                kingdom.setMageTowerPos(insidePos);
+                                KingdomNpcManager.syncKingdomNpcs(level, kingdom);
+                            } else {
+                                KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
+                                        KingdomNpcManager.ROLE_MAGE_MASTER, "§b§lMago Mestre", insidePos, npcYaw);
+                            }
+                            mageTowerCompleted = true;
                             modified = true;
                         }
                         default -> {}
@@ -426,6 +439,11 @@ public class ProgressiveStructureBuilder {
             if (churchCompleted) {
                 player.sendSystemMessage(Component.literal(
                         "§d[Igreja] O Mestre Clerigo chegou a sua Igreja! Interaja com ele para contratar Clerigos."
+                ));
+            }
+            if (mageTowerCompleted) {
+                player.sendSystemMessage(Component.literal(
+                        "§b[Torre do Mago] O Mago Mestre assumiu a torre! Interaja com ele para invocar Magos Elementais."
                 ));
             }
         }
@@ -661,15 +679,14 @@ public class ProgressiveStructureBuilder {
                         st = ((x + z) % 2 == 0) ? logBlock : fenceBlock; // Estacas da palicada
                     }
                 } else {
-                    // Passarela interna de madeira
                     if (dy < wallHeight - 2) {
                         if ((x + z) % 3 == 0) {
-                            st = logBlock; // Pilares de apoio
+                            st = logBlock;
                         }
                     } else if (dy == wallHeight - 2) {
-                        st = planksBlock; // Passarela
+                        st = planksBlock;
                     } else if (dy == wallHeight - 1 && ((x + z) % 2 == 0)) {
-                        st = fenceBlock; // Guarda-corpo
+                        st = fenceBlock;
                     }
                 }
 
@@ -709,12 +726,10 @@ public class ProgressiveStructureBuilder {
         BlockState lanternBlock = Blocks.LANTERN.defaultBlockState();
         BlockState airBlock = Blocks.AIR.defaultBlockState();
 
-        // Detecta posicoes onde a estrada de barro encosta na borda para manter passagem aberta
         List<BlockPos> roadHits = detectRoadBoundaryHits(level, minX, maxX, minZ, maxZ);
         List<int[]> perimeterOrder = buildPerimeterOrder(minX, maxX, minZ, maxZ);
         List<BlockPlacement> result = new ArrayList<>();
 
-        // Constroi camada por camada (dy = 0 ate o topo das torres)
         for (int dy = 0; dy <= towerTopDy + 1; dy++) {
             Map<BlockPos, BlockPlacement> layerMap = new LinkedHashMap<>();
 
@@ -751,7 +766,7 @@ public class ProgressiveStructureBuilder {
                         } else if (dy == wallHeight - 2 || dy == towerTopDy - 1) {
                             st = walkwayBlock;
                         } else if (isTowerCenter) {
-                            st = airBlock; // Limpa vestigios internos da torre de madeira anterior
+                            st = airBlock;
                         }
                     } else if (dy == towerTopDy) {
                         if (isTowerCornerPillar) {
@@ -769,7 +784,6 @@ public class ProgressiveStructureBuilder {
                     continue;
                 }
 
-                // Muralha reta (apenas 2 blocos de espessura)
                 boolean isOuterEdge = (x == minX || x == maxX || z == minZ || z == maxZ);
                 boolean isInnerEdge = (x == minX + 1 || x == maxX - 1 || z == minZ + 1 || z == maxZ - 1);
                 if (!isOuterEdge && !isInnerEdge) continue;
@@ -777,7 +791,7 @@ public class ProgressiveStructureBuilder {
 
                 boolean isGate = isGateColumn(x, z, kingdom, minX, maxX, minZ, maxZ, roadHits);
                 if (isGate && dy < 4) {
-                    continue; // Abertura do portao
+                    continue;
                 }
 
                 BlockState st = null;
@@ -790,11 +804,10 @@ public class ProgressiveStructureBuilder {
                         st = wallBlock;
                     } else if (dy == wallHeight) {
                         if ((x + z) % 2 == 0) {
-                            st = wallBlock; // Ameias
+                            st = wallBlock;
                         }
                     }
                 } else {
-                    // Anel interno (suporte + passarela)
                     if (dy < wallHeight - 2) {
                         st = baseStone;
                     } else if (dy == wallHeight - 2) {
@@ -817,7 +830,6 @@ public class ProgressiveStructureBuilder {
 
     private static List<BlockPos> detectRoadBoundaryHits(ServerLevel level, int minX, int maxX, int minZ, int maxZ) {
         List<BlockPos> hits = new ArrayList<>();
-        // Verifica 2 blocos fora das 4 bordas onde a estrada de barro encosta no reino
         for (int x = minX; x <= maxX; x += 2) {
             if (hasMudAtSurface(level, x, minZ - 2)) hits.add(new BlockPos(x, 0, minZ));
             if (hasMudAtSurface(level, x, maxZ + 2)) hits.add(new BlockPos(x, 0, maxZ));
@@ -838,14 +850,12 @@ public class ProgressiveStructureBuilder {
 
     private static boolean isGateColumn(int x, int z, KingdomData.Kingdom kingdom,
                                         int minX, int maxX, int minZ, int maxZ, List<BlockPos> roadHits) {
-        // Portoes cardeais (5 blocos de largura)
         boolean northSouthEdge = (z <= minZ + 1 || z >= maxZ - 1);
         boolean eastWestEdge = (x <= minX + 1 || x >= maxX - 1);
 
         if (northSouthEdge && Math.abs(x - kingdom.centerX) <= 2) return true;
         if (eastWestEdge && Math.abs(z - kingdom.centerZ) <= 2) return true;
 
-        // Abertura automatica onde a estrada de barro encontra a muralha
         for (BlockPos hit : roadHits) {
             if (Math.abs(x - hit.getX()) <= 2 && Math.abs(z - hit.getZ()) <= 2) {
                 return true;

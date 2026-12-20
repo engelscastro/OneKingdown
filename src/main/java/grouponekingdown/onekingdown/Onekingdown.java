@@ -162,7 +162,7 @@ public class Onekingdown {
             event.registerEntityRenderer(ModEntities.KINGDOM_KING.get(), ctx ->
                     new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/rei.png")));
 
-            // Renderizadores dos 5 Mestres e do Clerigo (skins 64x64)
+            // Renderizadores dos Mestres, Clerigo e Magos Elementais (skins 64x64)
             event.registerEntityRenderer(ModEntities.MASTER_GUARD.get(), ctx ->
                     new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mestre_guarda.png")));
 
@@ -180,6 +180,21 @@ public class Onekingdown {
 
             event.registerEntityRenderer(ModEntities.KINGDOM_CLERIC.get(), ctx ->
                     new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/clerigo.png")));
+
+            event.registerEntityRenderer(ModEntities.MASTER_MAGE.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mestre_mago.png")));
+
+            event.registerEntityRenderer(ModEntities.MAGE_FIRE.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mago_fogo.png")));
+
+            event.registerEntityRenderer(ModEntities.MAGE_ICE.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mago_gelo.png")));
+
+            event.registerEntityRenderer(ModEntities.MAGE_LIGHTNING.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mago_eletrico.png")));
+
+            event.registerEntityRenderer(ModEntities.MAGE_EARTH.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mago_terra.png")));
 
             event.registerEntityRenderer(ModEntities.ORC_NV1.get(), ctx ->
                     new SimpleMobRenderer<>(ctx, new OrcNv1Model(ctx.bakeLayer(OrcNv1Model.LAYER_LOCATION)),

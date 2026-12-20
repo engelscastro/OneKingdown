@@ -15,6 +15,7 @@ public enum BuildableStructure {
     CARPENTER_NV2("Carpintaria Nv.2", "carpintaria_nv2", 15, 12, 15, 0, 10, 2, 20, 10, false),
     STABLE_NV2("Estábulo Nv.2", "estabulo_nv2", 13, 9, 13, 0, 10, 2, 20, 10, false),
     TORRE_VIGIA_NV2("Torre de Vigia Nv.2", "torre_vigia_nv2", 9, 16, 9, 0, 12, 2, 35, 25, false),
+    TORRE_MAGO("Torre do Mago", "torre_mago", 11, 20, 11, 0, 14, 3, 30, 20, false),
     IGREJA_NV2("Igreja Nv.2", "igreja_nv2", 15, 18, 19, 0, 16, 2, 40, 30, false),
     CITY_WALL("Muralha de Pedra", "", 120, 7, 120, 0, 35, 3, 30, 50, true),
     CASTLE_NV3("Castelo Nv.3", "castelo_nv3", 25, 22, 25, 0, 25, 3, 45, 40, false),

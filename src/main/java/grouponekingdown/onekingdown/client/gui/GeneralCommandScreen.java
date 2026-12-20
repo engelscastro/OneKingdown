@@ -72,7 +72,7 @@ public class GeneralCommandScreen extends Screen {
 
     private Tab activeTab = Tab.STRUCTURES;
     private int selectedStructureEra = 1;    // 1..4 = Era especifica, 0 = Todas
-    private String selectedTarget = "GUARD"; // GUARD, CLERIC, HERO, ALL
+    private String selectedTarget = "GUARD"; // GUARD, CLERIC, MAGE, HERO, ALL
     private int groupSize = 0;               // 0 = Todos do tipo selecionado
     private int scrollOffset = 0;
 
@@ -168,7 +168,6 @@ public class GeneralCommandScreen extends Screen {
             case DEITY -> initDeityTab(contentLeft, top, panelH);
         }
 
-        // Botao Fechar em estilo selo carmesim centralizado
         int closeW = 112;
         addMedievalButton(left + (PANEL_W - closeW) / 2, top + panelH - 35, closeW, 18,
                 "Fechar Pergaminho", null, ButtonStyle.ACTION_CRIMSON, false, true, this::onClose);
@@ -229,12 +228,12 @@ public class GeneralCommandScreen extends Screen {
     }
 
     private void initTroopsTab(int contentLeft, int top) {
-        // 4 seletores: 76 * 4 + 4 * 3 = 316 px exatos
+        // 5 seletores: 60 * 5 + 4 * 4 = 316 px exatos
         int targetY = top + 62;
         int gap = 4;
-        int targetW = 76;
-        String[] keys = {"GUARD", "CLERIC", "HERO", "ALL"};
-        String[] labels = {"Guardas", "Clérigos", "Herói", "Todos"};
+        int targetW = 60;
+        String[] keys = {"GUARD", "CLERIC", "MAGE", "HERO", "ALL"};
+        String[] labels = {"Guardas", "Clérigos", "Magos", "Herói", "Todos"};
 
         for (int i = 0; i < keys.length; i++) {
             String key = keys[i];
@@ -246,7 +245,6 @@ public class GeneralCommandScreen extends Screen {
                     });
         }
 
-        // Seletor [-] [valor] [+]
         int rowY = top + 88;
         int contentRight = contentLeft + CONTENT_W;
         boolean isHeroOnly = "HERO".equals(this.selectedTarget);
@@ -267,7 +265,6 @@ public class GeneralCommandScreen extends Screen {
                     }
                 });
 
-        // 4 Ordens Taticas alinhadas
         int effectiveSize = isHeroOnly ? 1 : groupSize;
         int ordersStartY = top + 114;
 
@@ -301,7 +298,7 @@ public class GeneralCommandScreen extends Screen {
         boolean canUsePower = isCreativeMode() || tier >= 4;
         int actionY = top + panelH - 61;
         int gap = 8;
-        int halfW = (CONTENT_W - gap) / 2; // 154 px exatos cada
+        int halfW = (CONTENT_W - gap) / 2;
 
         addMedievalButton(contentLeft, actionY, halfW, 20,
                 canUsePower ? "✦ Ativar Poder (Era 4)" : "Poder (Era 4)", null,
@@ -400,29 +397,23 @@ public class GeneralCommandScreen extends Screen {
         int bodyTop = top + 10;
         int bodyBottom = top + panelH - 10;
 
-        // Sombra suave projetada
         gui.fill(left + 5, bodyTop + 4, left + panelW + 5, bodyBottom + 4, 0x66000000);
 
-        // Folha do pergaminho em 3 camadas
         gui.fill(left, bodyTop, left + panelW, bodyBottom, COL_PARCHMENT_OUTER);
         gui.fill(left + 3, bodyTop + 2, left + panelW - 3, bodyBottom - 2, COL_PARCHMENT);
         gui.fill(left + 9, bodyTop + 6, left + panelW - 9, bodyBottom - 6, COL_PARCHMENT_LIGHT);
 
-        // Borda dupla (madeira escura + filete dourado)
         gui.outline(left, bodyTop, panelW, bodyBottom - bodyTop, COL_BORDER_DARK);
         gui.outline(left + 6, bodyTop + 4, panelW - 12, (bodyBottom - bodyTop) - 8, COL_BORDER_GOLD);
 
-        // Cantoneiras douradas nos 4 cantos internos
         drawCornerOrnament(gui, left + 8, bodyTop + 6);
         drawCornerOrnament(gui, left + panelW - 12, bodyTop + 6);
         drawCornerOrnament(gui, left + 8, bodyBottom - 10);
         drawCornerOrnament(gui, left + panelW - 12, bodyBottom - 10);
 
-        // Rolos de madeira superior e inferior com ponteiras de ouro
         drawScrollRoller(gui, left - 10, top, panelW + 20, 12);
         drawScrollRoller(gui, left - 10, top + panelH - 12, panelW + 20, 12);
 
-        // Divisoria ornamental abaixo do titulo
         int divY = top + 30;
         gui.horizontalLine(left + PAD_X, left + panelW - PAD_X - 1, divY, COL_BORDER_GOLD);
         gui.fill(left + panelW / 2 - 2, divY - 1, left + panelW / 2 + 2, divY + 2, COL_GOLD_DARK);
@@ -439,7 +430,6 @@ public class GeneralCommandScreen extends Screen {
         gui.fill(x + 9, y + h - 3, x + w - 9, y + h, COL_WOOD_DARK);
         gui.outline(x + 9, y, w - 18, h, COL_WOOD_DARK);
 
-        // Ponteiras douradas com anel
         gui.fill(x, y + 1, x + 10, y + h - 1, COL_GOLD);
         gui.fill(x + 2, y + 2, x + 8, y + 4, 0xFFFFE79A);
         gui.outline(x, y + 1, 10, h - 2, COL_GOLD_DARK);
@@ -538,7 +528,6 @@ public class GeneralCommandScreen extends Screen {
             case DEITY -> renderDeityInfo(gui, contentLeft, top);
         }
 
-        // Renderiza todos os botoes no estilo medieval (sem chamar super.extractRenderState)
         for (MedievalButton mb : this.customButtons) {
             renderMedievalButton(gui, mb);
         }
@@ -583,12 +572,12 @@ public class GeneralCommandScreen extends Screen {
         String targetName = switch (this.selectedTarget) {
             case "GUARD" -> "Guardas";
             case "CLERIC" -> "Clérigos";
+            case "MAGE" -> "Magos";
             case "HERO" -> "Herói";
             default -> "Todos Combatentes";
         };
         drawScaledText(gui, "Efetivo destacado (" + targetName + "):", contentLeft + 2, rowY + 5.5f, 0.84f, COL_INK_TITLE);
 
-        // Caixa alinhada entre [-] e [+]
         int boxX = contentRight - 60;
         int boxW = 38;
         gui.fill(boxX, rowY, boxX + boxW, rowY + 18, 0xFFEEDAB2);
@@ -604,7 +593,6 @@ public class GeneralCommandScreen extends Screen {
         KingdomDeity deity = getCurrentDeity();
         int tier = getCurrentTier();
 
-        // Cartucho da Divindade
         int headerY = top + 58;
         gui.fill(contentLeft, headerY, contentLeft + CONTENT_W, headerY + 28, COL_WOOD);
         gui.outline(contentLeft, headerY, CONTENT_W, 28, COL_GOLD_DARK);

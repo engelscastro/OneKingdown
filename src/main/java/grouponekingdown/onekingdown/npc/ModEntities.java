@@ -56,6 +56,31 @@ public class ModEntities {
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "clerigo")
     );
 
+    public static final ResourceKey<EntityType<?>> MASTER_MAGE_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mestre_mago")
+    );
+
+    public static final ResourceKey<EntityType<?>> MAGE_FIRE_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mago_fogo")
+    );
+
+    public static final ResourceKey<EntityType<?>> MAGE_ICE_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mago_gelo")
+    );
+
+    public static final ResourceKey<EntityType<?>> MAGE_LIGHTNING_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mago_eletrico")
+    );
+
+    public static final ResourceKey<EntityType<?>> MAGE_EARTH_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mago_terra")
+    );
+
     public static final ResourceKey<EntityType<?>> ORC_NV1_KEY = ResourceKey.create(
             Registries.ENTITY_TYPE,
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "orc_nv1")
@@ -177,6 +202,41 @@ public class ModEntities {
                     .clientTrackingRange(8)
                     .build(KINGDOM_CLERIC_KEY));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomNpcEntity>> MASTER_MAGE =
+            ENTITY_TYPES.register("mestre_mago", () -> EntityType.Builder
+                    .of(KingdomNpcEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MASTER_MAGE_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomMageEntity>> MAGE_FIRE =
+            ENTITY_TYPES.register("mago_fogo", () -> EntityType.Builder
+                    .of(KingdomMageEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MAGE_FIRE_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomMageEntity>> MAGE_ICE =
+            ENTITY_TYPES.register("mago_gelo", () -> EntityType.Builder
+                    .of(KingdomMageEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MAGE_ICE_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomMageEntity>> MAGE_LIGHTNING =
+            ENTITY_TYPES.register("mago_eletrico", () -> EntityType.Builder
+                    .of(KingdomMageEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MAGE_LIGHTNING_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomMageEntity>> MAGE_EARTH =
+            ENTITY_TYPES.register("mago_terra", () -> EntityType.Builder
+                    .of(KingdomMageEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MAGE_EARTH_KEY));
+
     public static final DeferredHolder<EntityType<?>, EntityType<OrcInvasionMob>> ORC_NV1 =
             ENTITY_TYPES.register("orc_nv1", () -> EntityType.Builder
                     .of(OrcInvasionMob::new, MobCategory.MONSTER)
@@ -287,6 +347,11 @@ public class ModEntities {
         event.put(MASTER_CARPENTER.get(), KingdomNpcEntity.createAttributes().build());
         event.put(MASTER_CLERIC.get(), KingdomNpcEntity.createAttributes().build());
         event.put(KINGDOM_CLERIC.get(), KingdomNpcEntity.createAttributes().build());
+        event.put(MASTER_MAGE.get(), KingdomNpcEntity.createAttributes().build());
+        event.put(MAGE_FIRE.get(), KingdomMageEntity.createAttributes().build());
+        event.put(MAGE_ICE.get(), KingdomMageEntity.createAttributes().build());
+        event.put(MAGE_LIGHTNING.get(), KingdomMageEntity.createAttributes().build());
+        event.put(MAGE_EARTH.get(), KingdomMageEntity.createAttributes().build());
         event.put(ORC_NV1.get(), OrcInvasionMob.createOrcAttributes().build());
         event.put(FERA_DO_PANTANO.get(), OrcInvasionMob.createFeraAttributes().build());
         event.put(VERME.get(), OrcInvasionMob.createVermeAttributes().build());

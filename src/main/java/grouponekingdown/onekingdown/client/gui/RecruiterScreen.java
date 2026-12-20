@@ -48,6 +48,7 @@ public class RecruiterScreen extends Screen {
             case "FARM" -> "Mestre das Fazendas";
             case "CARPENTER" -> "Mestre Carpinteiro";
             case "CLERIC" -> "Mestre Clerigo";
+            case "MAGE" -> "Mago Mestre";
             default -> "Contratacao";
         };
     }
@@ -59,6 +60,7 @@ public class RecruiterScreen extends Screen {
             case "FARM" -> "FARMER";
             case "CARPENTER" -> "LUMBERJACK";
             case "CLERIC" -> "CLERIC";
+            case "MAGE" -> "MAGE_FIRE";
             default -> "WARRIOR";
         };
     }
@@ -75,9 +77,10 @@ public class RecruiterScreen extends Screen {
 
         int contentX = this.leftPos + 20;
         int contentWidth = GUI_SIZE - 40; // 180px dentro do pergaminho
-        boolean hasTabs = "GUARD".equals(this.recruiterRole) || "CARPENTER".equals(this.recruiterRole);
+        boolean hasTabs = "GUARD".equals(this.recruiterRole)
+                || "CARPENTER".equals(this.recruiterRole)
+                || "MAGE".equals(this.recruiterRole);
 
-        // Abas Guerreiro / Arqueiro para o Lider da Guarda
         if ("GUARD".equals(this.recruiterRole)) {
             int tabW = (contentWidth - 4) / 2;
             this.addRenderableWidget(Button.builder(
@@ -96,7 +99,6 @@ public class RecruiterScreen extends Screen {
                     }
             ).bounds(contentX + tabW + 4, this.topPos + 74, tabW, 16).build());
         } else if ("CARPENTER".equals(this.recruiterRole)) {
-            // Abas Madeireiro / Construtor para o Mestre Carpinteiro
             int tabW = (contentWidth - 4) / 2;
             this.addRenderableWidget(Button.builder(
                     Component.literal("LUMBERJACK".equals(selectedUnitType) ? "[Madeireiro]" : "Madeireiro"),
@@ -113,6 +115,22 @@ public class RecruiterScreen extends Screen {
                         rebuildButtons();
                     }
             ).bounds(contentX + tabW + 4, this.topPos + 74, tabW, 16).build());
+        } else if ("MAGE".equals(this.recruiterRole)) {
+            int gap = 2;
+            int tabW = (contentWidth - gap * 3) / 4; // 43 px cada
+            String[] keys = {"MAGE_FIRE", "MAGE_ICE", "MAGE_LIGHTNING", "MAGE_EARTH"};
+            String[] labels = {"Fogo", "Gelo", "Elét.", "Terra"};
+            for (int i = 0; i < keys.length; i++) {
+                final String key = keys[i];
+                String text = key.equals(selectedUnitType) ? "[" + labels[i] + "]" : labels[i];
+                this.addRenderableWidget(Button.builder(
+                        Component.literal(text),
+                        btn -> {
+                            this.selectedUnitType = key;
+                            rebuildButtons();
+                        }
+                ).bounds(contentX + i * (tabW + gap), this.topPos + 74, tabW, 16).build());
+            }
         }
 
         // 5 botoes de nivel (Nv. 1 a Nv. 5)
@@ -143,6 +161,14 @@ public class RecruiterScreen extends Screen {
                 case 3 -> "Padre";
                 case 4 -> "Bispo";
                 default -> "Cardeal";
+            };
+        } else if (unitType.startsWith("MAGE_")) {
+            tier = switch (level) {
+                case 1 -> "Aprendiz";
+                case 2 -> "Evocador";
+                case 3 -> "Arcanista";
+                case 4 -> "Mestre";
+                default -> "Arquimago";
             };
         } else {
             tier = switch (level) {
@@ -225,10 +251,8 @@ public class RecruiterScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor gui, int mouseX, int mouseY, float partialTick) {
-        // Fundo do pergaminho com espadas (220x220)
         gui.blit(TEXTURE, this.leftPos, this.topPos, this.leftPos + GUI_SIZE, this.topPos + GUI_SIZE, 0f, 1f, 0f, 1f);
 
-        // Titulo e saldo de recursos em marrom escuro sobre o pergaminho
         int centerX = this.leftPos + GUI_SIZE / 2;
         gui.centeredText(this.font, this.title, centerX, this.topPos + 51, 0xFF3B2410);
 
