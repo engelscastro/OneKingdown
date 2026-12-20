@@ -1,0 +1,40 @@
+{
+  "music.city_medieval": {
+    "subtitle": "subtitles.onekingdown.city_medieval",
+    "sounds": [
+      {
+        "name": "onekingdown:music/city_medieval",
+        "stream": true,
+        "volume": 0.65
+      }
+    ]
+  },
+  "music.invasion_battle": {
+    "subtitle": "subtitles.onekingdown.invasion_battle",
+    "sounds": [
+      {
+        "name": "onekingdown:music/invasion_battle",
+        "stream": true,
+        "volume": 0.85
+      }
+    ]
+  },
+  "event.invasion_horn": {
+    "subtitle": "subtitles.onekingdown.invasion_horn",
+    "sounds": [
+      {
+        "name": "onekingdown:event/invasion_horn",
+        "volume": 1.0
+      }
+    ]
+  },
+  "event.invasion_victory": {
+    "subtitle": "subtitles.onekingdown.invasion_victory",
+    "sounds": [
+      {
+        "name": "onekingdown:event/invasion_victory",
+        "volume": 0.9
+      }
+    ]
+  }
+}

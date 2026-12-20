@@ -6,6 +6,7 @@ import grouponekingdown.onekingdown.kingdom.KingdomData;
 import grouponekingdown.onekingdown.kingdom.KingdomManager;
 import grouponekingdown.onekingdown.kingdom.KingdomNpcManager;
 import grouponekingdown.onekingdown.network.KingDialoguePayload;
+import grouponekingdown.onekingdown.network.KingdomAudioPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
@@ -134,6 +135,11 @@ public final class InvasionManager {
                     "O reino está sendo invadido! Defendam as muralhas!",
                     120
             ));
+            PacketDistributor.sendToPlayer(player, new KingdomAudioPayload("INVASION", "HORN"));
+            KingdomManager km = KingdomManager.get();
+            if (km != null) {
+                km.setPlayerAudioMode(player.getUUID(), "INVASION");
+            }
         }
 
         spawnNextWave(level);
@@ -596,8 +602,11 @@ public final class InvasionManager {
         restoreCitadelTerrain(level);
         releaseAllForcedChunks(level);
 
+        KingdomManager km = KingdomManager.get();
         for (ServerPlayer player : level.players()) {
             player.sendSystemMessage(Component.literal(message));
+            boolean inKingdom = km != null && km.findKingdomAt(player.blockPosition()).isPresent();
+            String nextMode = inKingdom ? "CITY" : "NONE";
             if (victorious) {
                 PacketDistributor.sendToPlayer(player, KingDialoguePayload.of(
                         KingDialoguePose.NORMAL,
@@ -605,6 +614,12 @@ public final class InvasionManager {
                         defeatedName + " foi derrotada e a cidadela inimiga desapareceu!",
                         100
                 ));
+                PacketDistributor.sendToPlayer(player, new KingdomAudioPayload(nextMode, "VICTORY"));
+            } else {
+                PacketDistributor.sendToPlayer(player, new KingdomAudioPayload(nextMode, ""));
+            }
+            if (km != null) {
+                km.setPlayerAudioMode(player.getUUID(), nextMode);
             }
         }
         activeInvasion = null;

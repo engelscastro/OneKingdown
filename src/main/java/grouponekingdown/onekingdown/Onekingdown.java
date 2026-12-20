@@ -1,6 +1,7 @@
 package grouponekingdown.onekingdown;
 
 import com.mojang.logging.LogUtils;
+import grouponekingdown.onekingdown.client.KingdomSoundManager;
 import grouponekingdown.onekingdown.client.StructurePlacementManager;
 import grouponekingdown.onekingdown.client.gui.GeneralCommandOverlay;
 import grouponekingdown.onekingdown.client.gui.KingDialogueOverlay;
@@ -22,6 +23,7 @@ import grouponekingdown.onekingdown.kingdom.KingdomEvents;
 import grouponekingdown.onekingdown.kingdom.KingdomHudOverlay;
 import grouponekingdown.onekingdown.kingdom.KingdomHudPayload;
 import grouponekingdown.onekingdown.npc.ModEntities;
+import grouponekingdown.onekingdown.sound.ModSounds;
 import grouponekingdown.onekingdown.structure.ProgressiveStructureBuilder;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -87,6 +89,7 @@ public class Onekingdown {
         ITEMS.register(modEventBus);
         CREATIVE_MODE_TABS.register(modEventBus);
         ModEntities.ENTITY_TYPES.register(modEventBus);
+        ModSounds.SOUND_EVENTS.register(modEventBus);
 
         NeoForge.EVENT_BUS.register(this);
 
@@ -258,6 +261,7 @@ public class Onekingdown {
             NeoForge.EVENT_BUS.addListener(KingDialogueOverlay::onRenderGui);
             NeoForge.EVENT_BUS.addListener(KingDialogueOverlay::onClientTick);
             NeoForge.EVENT_BUS.addListener(WorldMapCache::onClientTick);
+            NeoForge.EVENT_BUS.addListener(KingdomSoundManager::onClientTick);
         }
     }
 }

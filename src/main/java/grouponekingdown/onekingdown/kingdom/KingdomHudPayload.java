@@ -131,5 +131,10 @@ public record KingdomHudPayload(
                 TroopCommandPayload.STREAM_CODEC,
                 TroopCommandPayload::handleOnServer
         );
+        registrar.playToClient(
+                KingdomAudioPayload.TYPE,
+                KingdomAudioPayload.STREAM_CODEC,
+                KingdomAudioPayload::handleOnClient
+        );
     }
 }

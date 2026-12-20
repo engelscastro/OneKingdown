@@ -6,6 +6,7 @@ import com.mojang.logging.LogUtils;
 import grouponekingdown.onekingdown.Config;
 import grouponekingdown.onekingdown.invasion.InvasionManager;
 import grouponekingdown.onekingdown.network.KingDialoguePayload;
+import grouponekingdown.onekingdown.network.KingdomAudioPayload;
 import grouponekingdown.onekingdown.network.OpenRoomSetupPayload;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -90,6 +91,7 @@ public class KingdomManager {
     private final Queue<PendingKingdomBuild> kingdomBuildQueue = new ArrayDeque<>();
     private final Set<UUID> playersInLobby = new HashSet<>();
     private final Map<UUID, Long> loginSyncGraceUntil = new HashMap<>();
+    private final Map<UUID, String> lastAudioModeByPlayer = new HashMap<>();
     private boolean lobbyBuilt = false;
     private boolean lobbyStarting = false;
     private int lobbyCountdownSeconds = 0;
@@ -120,6 +122,37 @@ public class KingdomManager {
 
     public void scheduleLoginSync(ServerLevel overworld, ServerPlayer player) {
         loginSyncGraceUntil.put(player.getUUID(), overworld.getGameTime() + 100L); // 5 segundos
+    }
+
+    public void setPlayerAudioMode(UUID playerUuid, String mode) {
+        if (playerUuid == null) return;
+        lastAudioModeByPlayer.put(playerUuid, mode == null ? "NONE" : mode);
+    }
+
+    private void syncPlayerAudioMode(ServerPlayer player) {
+        if (playersInLobby.contains(player.getUUID())) {
+            String prev = lastAudioModeByPlayer.get(player.getUUID());
+            if (!"NONE".equals(prev)) {
+                lastAudioModeByPlayer.put(player.getUUID(), "NONE");
+                PacketDistributor.sendToPlayer(player, new KingdomAudioPayload("NONE", ""));
+            }
+            return;
+        }
+
+        String desiredMode;
+        if (InvasionManager.isRunning()) {
+            desiredMode = "INVASION";
+        } else if (findKingdomNear(player.blockPosition(), 16).isPresent()) {
+            desiredMode = "CITY";
+        } else {
+            desiredMode = "NONE";
+        }
+
+        String prev = lastAudioModeByPlayer.get(player.getUUID());
+        if (!desiredMode.equals(prev)) {
+            lastAudioModeByPlayer.put(player.getUUID(), desiredMode);
+            PacketDistributor.sendToPlayer(player, new KingdomAudioPayload(desiredMode, ""));
+        }
     }
 
     private KingdomData.WorldState loadFromDisk() {
@@ -946,6 +979,7 @@ public class KingdomManager {
                             }
                             KingdomNpcManager.tickTroopOrders(overworld, kingdom, owner);
                             DeityPowerManager.tickKingdomDeity(overworld, kingdom, owner);
+                            syncPlayerAudioMode(owner);
                         }
                     }
                 }
