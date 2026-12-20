@@ -161,6 +161,25 @@ public class Onekingdown {
             event.registerEntityRenderer(ModEntities.KINGDOM_KING.get(), ctx ->
                     new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/rei.png")));
 
+            // Renderizadores dos 5 Mestres e do Clerigo (skins 64x64)
+            event.registerEntityRenderer(ModEntities.MASTER_GUARD.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mestre_guarda.png")));
+
+            event.registerEntityRenderer(ModEntities.MASTER_MINE.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mestre_mina.png")));
+
+            event.registerEntityRenderer(ModEntities.MASTER_FARM.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mestre_fazenda.png")));
+
+            event.registerEntityRenderer(ModEntities.MASTER_CARPENTER.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mestre_carpinteiro.png")));
+
+            event.registerEntityRenderer(ModEntities.MASTER_CLERIC.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/mestre_clerigo.png")));
+
+            event.registerEntityRenderer(ModEntities.KINGDOM_CLERIC.get(), ctx ->
+                    new KingdomHumanoidRenderer<>(ctx, Identifier.fromNamespaceAndPath(MODID, "textures/entity/clerigo.png")));
+
             event.registerEntityRenderer(ModEntities.ORC_NV1.get(), ctx ->
                     new SimpleMobRenderer<>(ctx, new OrcNv1Model(ctx.bakeLayer(OrcNv1Model.LAYER_LOCATION)),
                             0.6F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/orc_nv1.png")));

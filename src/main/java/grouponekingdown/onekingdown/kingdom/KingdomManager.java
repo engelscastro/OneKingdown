@@ -45,9 +45,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.Random;
@@ -87,6 +89,7 @@ public class KingdomManager {
 
     private final Queue<PendingKingdomBuild> kingdomBuildQueue = new ArrayDeque<>();
     private final Set<UUID> playersInLobby = new HashSet<>();
+    private final Map<UUID, Long> loginSyncGraceUntil = new HashMap<>();
     private boolean lobbyBuilt = false;
     private boolean lobbyStarting = false;
     private int lobbyCountdownSeconds = 0;
@@ -113,6 +116,10 @@ public class KingdomManager {
 
     public static KingdomManager get() {
         return instance;
+    }
+
+    public void scheduleLoginSync(ServerLevel overworld, ServerPlayer player) {
+        loginSyncGraceUntil.put(player.getUUID(), overworld.getGameTime() + 100L); // 5 segundos
     }
 
     private KingdomData.WorldState loadFromDisk() {
@@ -808,7 +815,7 @@ public class KingdomManager {
             );
         }
 
-        sendHudSnapshot(overworld, player, kingdom);
+        sendHudSnapshot(overworld, player, kingdom, false);
     }
 
     public void onServerTick(MinecraftServer server) {
@@ -924,7 +931,19 @@ public class KingdomManager {
                             KingdomNpcManager.produceKingdomResources(overworld, kingdom);
                         }
                         if (runHudUpdate) {
-                            sendHudSnapshot(overworld, owner, kingdom);
+                            Long graceUntil = loginSyncGraceUntil.get(owner.getUUID());
+                            if (graceUntil != null) {
+                                if (overworld.getGameTime() >= graceUntil
+                                        && KingdomNpcManager.areAllKingdomChunksLoaded(overworld, kingdom)) {
+                                    loginSyncGraceUntil.remove(owner.getUUID());
+                                    KingdomNpcManager.syncKingdomNpcs(overworld, kingdom);
+                                    sendHudSnapshot(overworld, owner, kingdom, true);
+                                } else {
+                                    sendHudSnapshot(overworld, owner, kingdom, false);
+                                }
+                            } else {
+                                sendHudSnapshot(overworld, owner, kingdom, true);
+                            }
                             KingdomNpcManager.tickTroopOrders(overworld, kingdom, owner);
                             DeityPowerManager.tickKingdomDeity(overworld, kingdom, owner);
                         }
@@ -935,7 +954,11 @@ public class KingdomManager {
     }
 
     public void sendHudSnapshot(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom) {
-        if (KingdomNpcManager.reconcileLiveNpcCounts(overworld, kingdom)) {
+        sendHudSnapshot(overworld, player, kingdom, true);
+    }
+
+    public void sendHudSnapshot(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom, boolean allowReconcile) {
+        if (allowReconcile && KingdomNpcManager.reconcileLiveNpcCounts(overworld, kingdom)) {
             saveToDisk();
         }
 
@@ -1038,7 +1061,7 @@ public class KingdomManager {
                 0.0f,
                 true
         );
-        sendHudSnapshot(overworld, player, kingdom);
+        sendHudSnapshot(overworld, player, kingdom, false);
     }
 
     public void onGuardDied(ServerLevel overworld, UUID ownerUuid) {
@@ -1090,7 +1113,7 @@ public class KingdomManager {
                 saveToDisk();
                 ServerPlayer owner = overworld.getServer().getPlayerList().getPlayer(ownerUuid);
                 if (owner != null) {
-                    sendHudSnapshot(overworld, owner, kingdom);
+                    sendHudSnapshot(overworld, owner, kingdom, false);
                 }
             }
         });

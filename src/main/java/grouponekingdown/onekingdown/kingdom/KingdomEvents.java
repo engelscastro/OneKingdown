@@ -112,8 +112,8 @@ public class KingdomEvents {
         if (existing.isEmpty()) {
             server.execute(() -> manager.openRoomSetupForPlayer(player));
         } else {
-            KingdomNpcManager.syncKingdomNpcs(overworld, existing.get());
-            manager.sendHudSnapshot(overworld, player, existing.get());
+            manager.scheduleLoginSync(overworld, player);
+            manager.sendHudSnapshot(overworld, player, existing.get(), false);
         }
     }
 
@@ -256,7 +256,7 @@ public class KingdomEvents {
                 Commands.literal("reino")
                         .executes(ctx -> {
                             ctx.getSource().sendSuccess(() -> Component.literal(
-                                    "§6[OneKingdown] Comandos: §f/reino info§7, §f/reino divindade§7, §f/reino poder§7, §f/reino heroi [chamar]§7, §f/reino codigo§7, §f/reino casa§7, §f/reino contratar <guarda|mineiro|fazendeiro|madeireiro|clerigo>§7, §f/reino listar§7, §f/reino addxp <qtd>"
+                                    "§6[OneKingdown] Comandos: §f/reino info§7, §f/reino divindade§7, §f/reino poder§7, §f/reino heroi [chamar]§7, §f/reino codigo§7, §f/reino casa§7, §f/reino contratar <unidade>§7, §f/reino definir <unidade> <qtd>§7, §f/reino listar§7, §f/reino addxp <qtd>"
                             ), false);
                             return 1;
                         })
@@ -352,6 +352,26 @@ public class KingdomEvents {
                                             KingdomNpcManager.hireUnit(overworld, player, k, unit);
                                             return 1;
                                         })))
+                        .then(Commands.literal("definir")
+                                .then(Commands.argument("unidade", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> {
+                                            builder.suggest("guarda");
+                                            builder.suggest("mineiro");
+                                            builder.suggest("fazendeiro");
+                                            builder.suggest("madeireiro");
+                                            builder.suggest("clerigo");
+                                            return builder.buildFuture();
+                                        })
+                                        .then(Commands.argument("quantidade", IntegerArgumentType.integer(0, 50))
+                                                .executes(ctx -> {
+                                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                                    String unit = StringArgumentType.getString(ctx, "unidade");
+                                                    int qty = IntegerArgumentType.getInteger(ctx, "quantidade");
+                                                    ServerLevel overworld = ctx.getSource().getServer().overworld();
+                                                    KingdomData.Kingdom k = KingdomManager.get().getOrCreateKingdom(overworld, player);
+                                                    KingdomNpcManager.setUnitCount(overworld, player, k, unit, qty);
+                                                    return 1;
+                                                }))))
                         .then(Commands.literal("listar").executes(ctx -> {
                             ServerPlayer player = ctx.getSource().getPlayerOrException();
                             KingdomManager manager = KingdomManager.get();

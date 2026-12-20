@@ -39,14 +39,23 @@ public final class KingdomMinimapOverlay {
             KeyMapping.Category.MISC
     );
 
+    private record ZoomPreset(String label, int cellPx, int blocksPerCell) {
+        float scale() {
+            return (float) cellPx / blocksPerCell;
+        }
+    }
+
     private static final int MARGIN = 6;
-    private static final int GRID = 42;            // 42x42 celulas (tamanho original)
-    private static final int CELL_PX = 2;          // cada celula = 2x2 px
-    private static final int MAP_SIZE = GRID * CELL_PX; // 84x84 px
+    private static final int MAP_SIZE = 84;
     private static final int SYNC_INTERVAL_TICKS = 100;
 
-    private static final int[] ZOOM_LEVELS = {1, 2, 3}; // blocos por celula
-    private static int zoomIndex = 1; // padrao: 2 blocos/celula (84x84 blocos)
+    private static final ZoomPreset[] ZOOM_PRESETS = {
+            new ZoomPreset("0.25x", 2, 4), // mais afastado (ver mais area)
+            new ZoomPreset("0.5x",  2, 2), // medio-afastado
+            new ZoomPreset("1x",    2, 1), // padrao anterior
+            new ZoomPreset("2x",    3, 1)  // aproximado
+    };
+    private static int zoomIndex = 0; // inicia em zoom out (0.25x)
 
     private static boolean visible = true;
     private static int syncTicks = 0;
@@ -91,7 +100,7 @@ public final class KingdomMinimapOverlay {
         }
 
         while (ZOOM_MAP_KEY.consumeClick()) {
-            zoomIndex = (zoomIndex + 1) % ZOOM_LEVELS.length;
+            zoomIndex = (zoomIndex + 1) % ZOOM_PRESETS.length;
         }
 
         while (FULLSCREEN_MAP_KEY.consumeClick()) {
@@ -121,35 +130,38 @@ public final class KingdomMinimapOverlay {
         int playerX = mc.player.getBlockX();
         int playerY = mc.player.getBlockY();
         int playerZ = mc.player.getBlockZ();
-        int blocksPerCell = ZOOM_LEVELS[zoomIndex];
 
-        // Moldura compacta (84x84 + rodape de 18px)
+        ZoomPreset zoom = ZOOM_PRESETS[zoomIndex];
+        int cellPx = zoom.cellPx();
+        int blocksPerCell = zoom.blocksPerCell();
+        int grid = MAP_SIZE / cellPx;
+        float scale = zoom.scale();
+
         gui.fill(mapX - 1, mapY - 1, mapX + MAP_SIZE + 1, mapY + MAP_SIZE + 19, 0xCC0D111A);
         gui.outline(mapX - 1, mapY - 1, MAP_SIZE + 2, MAP_SIZE + 20, 0xAAD4AF37);
         gui.horizontalLine(mapX, mapX + MAP_SIZE - 1, mapY + MAP_SIZE, 0x66D4AF37);
 
-        // Terreno agrupado por cor
-        int startWorldX = playerX - (GRID / 2) * blocksPerCell;
-        int startWorldZ = playerZ - (GRID / 2) * blocksPerCell;
+        int startWorldX = playerX - (grid / 2) * blocksPerCell;
+        int startWorldZ = playerZ - (grid / 2) * blocksPerCell;
 
-        for (int gz = 0; gz < GRID; gz++) {
+        for (int gz = 0; gz < grid; gz++) {
             int wz = startWorldZ + gz * blocksPerCell;
             int cz = wz >> 4;
             int lz = wz & 15;
-            int sy = mapY + gz * CELL_PX;
+            int sy = mapY + gz * cellPx;
 
             int runColor = 0;
             int runStartGx = 0;
             boolean hasRun = false;
 
-            for (int gx = 0; gx < GRID; gx++) {
+            for (int gx = 0; gx < grid; gx++) {
                 int wx = startWorldX + gx * blocksPerCell;
                 int[] pixels = WorldMapCache.getChunkPixels(wx >> 4, cz);
                 int color = (pixels != null) ? pixels[(lz << 4) | (wx & 15)] : 0;
 
                 if (color == 0) {
                     if (hasRun) {
-                        gui.fill(mapX + runStartGx * CELL_PX, sy, mapX + gx * CELL_PX, sy + CELL_PX, runColor);
+                        gui.fill(mapX + runStartGx * cellPx, sy, mapX + gx * cellPx, sy + cellPx, runColor);
                         hasRun = false;
                     }
                 } else if (!hasRun) {
@@ -157,34 +169,32 @@ public final class KingdomMinimapOverlay {
                     runStartGx = gx;
                     hasRun = true;
                 } else if (color != runColor) {
-                    gui.fill(mapX + runStartGx * CELL_PX, sy, mapX + gx * CELL_PX, sy + CELL_PX, runColor);
+                    gui.fill(mapX + runStartGx * cellPx, sy, mapX + gx * cellPx, sy + cellPx, runColor);
                     runColor = color;
                     runStartGx = gx;
                 }
             }
             if (hasRun) {
-                gui.fill(mapX + runStartGx * CELL_PX, sy, mapX + GRID * CELL_PX, sy + CELL_PX, runColor);
+                gui.fill(mapX + runStartGx * cellPx, sy, mapX + grid * cellPx, sy + cellPx, runColor);
             }
         }
 
-        // Borda real do Reino (120x120) e Marcadores
         OpenMapPayload data = mapData;
         if (data != null) {
-            drawKingdomBorder(gui, mapX, mapY, playerX, playerZ, blocksPerCell, data.castleX(), data.castleZ());
-            drawMarker(gui, mapX, mapY, playerX, playerZ, blocksPerCell, data.castleX(), data.castleZ(), 0xFFFFD700, true);
-            drawMarker(gui, mapX, mapY, playerX, playerZ, blocksPerCell, data.barracksX(), data.barracksZ(), 0xFF3B82F6, false);
-            drawMarker(gui, mapX, mapY, playerX, playerZ, blocksPerCell, data.mineX(), data.mineZ(), 0xFF06B6D4, false);
-            drawMarker(gui, mapX, mapY, playerX, playerZ, blocksPerCell, data.farmX(), data.farmZ(), 0xFF22C55E, false);
+            drawKingdomBorder(gui, mapX, mapY, playerX, playerZ, scale, data.castleX(), data.castleZ());
+            drawMarker(gui, mapX, mapY, playerX, playerZ, scale, data.castleX(), data.castleZ(), 0xFFFFD700, true);
+            drawMarker(gui, mapX, mapY, playerX, playerZ, scale, data.barracksX(), data.barracksZ(), 0xFF3B82F6, false);
+            drawMarker(gui, mapX, mapY, playerX, playerZ, scale, data.mineX(), data.mineZ(), 0xFF06B6D4, false);
+            drawMarker(gui, mapX, mapY, playerX, playerZ, scale, data.farmX(), data.farmZ(), 0xFF22C55E, false);
 
             if (data.hasInvasion()) {
                 boolean blink = (System.currentTimeMillis() / 350) % 2 == 0;
                 int color = blink ? 0xFFEF4444 : 0xFFF97316;
-                drawMarker(gui, mapX, mapY, playerX, playerZ, blocksPerCell, data.citadelX(), data.citadelZ(), color, true);
+                drawMarker(gui, mapX, mapY, playerX, playerZ, scale, data.citadelX(), data.citadelZ(), color, true);
             }
         }
 
-        // Radar de Entidades
-        int radarRange = (GRID / 2) * blocksPerCell;
+        int radarRange = (grid / 2) * blocksPerCell + 4;
         AABB box = new AABB(
                 playerX - radarRange, playerY - 32, playerZ - radarRange,
                 playerX + radarRange, playerY + 32, playerZ + radarRange
@@ -202,22 +212,18 @@ public final class KingdomMinimapOverlay {
             } else {
                 dotColor = 0xFFFACC15;
             }
-            drawEntityDot(gui, mapX, mapY, playerX, playerZ, blocksPerCell, entity.getBlockX(), entity.getBlockZ(), dotColor);
+            drawEntityDot(gui, mapX, mapY, playerX, playerZ, scale, entity.getBlockX(), entity.getBlockZ(), dotColor);
         }
 
-        // Seta direcional do jogador no centro
         drawPlayerArrow(gui, mapX + MAP_SIZE / 2, mapY + MAP_SIZE / 2, mc.player.getYRot());
 
-        // Pontos cardeais N, S, L, O dentro dos limites 84x84
         drawCardinal(gui, font, "N", mapX + MAP_SIZE / 2 - 2, mapY + 2, 0xFFFFD700);
         drawCardinal(gui, font, "S", mapX + MAP_SIZE / 2 - 2, mapY + MAP_SIZE - 7, 0xFFCBD5E1);
         drawCardinal(gui, font, "O", mapX + 2, mapY + MAP_SIZE / 2 - 3, 0xFFCBD5E1);
         drawCardinal(gui, font, "L", mapX + MAP_SIZE - 6, mapY + MAP_SIZE / 2 - 3, 0xFFCBD5E1);
 
-        // Rodape compacto: X, Y, Z + atalhos
         String coords = playerX + ", " + playerY + ", " + playerZ;
-        String zoomLabel = (zoomIndex == 0 ? "2x" : (zoomIndex == 1 ? "1x" : "0.5x"));
-        String keys = "[J] Mapa  [Z]" + zoomLabel;
+        String keys = "[J] Mapa  [Z]" + zoom.label();
 
         gui.pose().pushMatrix();
         gui.pose().translate(mapX + 3, mapY + MAP_SIZE + 3);
@@ -228,9 +234,8 @@ public final class KingdomMinimapOverlay {
     }
 
     private static void drawKingdomBorder(GuiGraphicsExtractor gui, int mapX, int mapY,
-                                          int playerX, int playerZ, int blocksPerCell,
+                                          int playerX, int playerZ, float scale,
                                           int castleX, int castleZ) {
-        float scale = (float) CELL_PX / blocksPerCell;
         int half = MAP_SIZE / 2;
         int x1 = mapX + half + Math.round((castleX - 60 - playerX) * scale);
         int z1 = mapY + half + Math.round((castleZ - 60 - playerZ) * scale);
@@ -245,7 +250,6 @@ public final class KingdomMinimapOverlay {
         int cz2 = Math.max(mapY, Math.min(maxY, z2));
         int borderColor = 0x88FFD700;
 
-        // Desenha apenas as arestas que realmente cruzam a area visivel do minimapa
         if (z1 >= mapY && z1 <= maxY && cx2 > cx1) {
             gui.fill(cx1, z1, cx2 + 1, z1 + 1, borderColor);
         }
@@ -280,10 +284,10 @@ public final class KingdomMinimapOverlay {
     }
 
     private static void drawEntityDot(GuiGraphicsExtractor gui, int mapX, int mapY,
-                                      int playerX, int playerZ, int blocksPerCell,
+                                      int playerX, int playerZ, float scale,
                                       int wx, int wz, int color) {
-        int dx = Math.round((wx - playerX) * ((float) CELL_PX / blocksPerCell));
-        int dz = Math.round((wz - playerZ) * ((float) CELL_PX / blocksPerCell));
+        int dx = Math.round((wx - playerX) * scale);
+        int dz = Math.round((wz - playerZ) * scale);
         int half = MAP_SIZE / 2;
         if (Math.abs(dx) > half - 2 || Math.abs(dz) > half - 2) return;
 
@@ -293,10 +297,10 @@ public final class KingdomMinimapOverlay {
     }
 
     private static void drawMarker(GuiGraphicsExtractor gui, int mapX, int mapY,
-                                   int playerX, int playerZ, int blocksPerCell,
+                                   int playerX, int playerZ, float scale,
                                    int worldX, int worldZ, int color, boolean clampToEdge) {
-        int dx = Math.round((worldX - playerX) * ((float) CELL_PX / blocksPerCell));
-        int dz = Math.round((worldZ - playerZ) * ((float) CELL_PX / blocksPerCell));
+        int dx = Math.round((worldX - playerX) * scale);
+        int dz = Math.round((worldZ - playerZ) * scale);
 
         int half = MAP_SIZE / 2;
         int maxOffset = half - 3;

@@ -26,6 +26,36 @@ public class ModEntities {
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "kingdom_king")
     );
 
+    public static final ResourceKey<EntityType<?>> MASTER_GUARD_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mestre_guarda")
+    );
+
+    public static final ResourceKey<EntityType<?>> MASTER_MINE_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mestre_mina")
+    );
+
+    public static final ResourceKey<EntityType<?>> MASTER_FARM_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mestre_fazenda")
+    );
+
+    public static final ResourceKey<EntityType<?>> MASTER_CARPENTER_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mestre_carpinteiro")
+    );
+
+    public static final ResourceKey<EntityType<?>> MASTER_CLERIC_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "mestre_clerigo")
+    );
+
+    public static final ResourceKey<EntityType<?>> KINGDOM_CLERIC_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "clerigo")
+    );
+
     public static final ResourceKey<EntityType<?>> ORC_NV1_KEY = ResourceKey.create(
             Registries.ENTITY_TYPE,
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "orc_nv1")
@@ -104,6 +134,48 @@ public class ModEntities {
                     .sized(0.6F, 1.8F)
                     .clientTrackingRange(8)
                     .build(KINGDOM_KING_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomNpcEntity>> MASTER_GUARD =
+            ENTITY_TYPES.register("mestre_guarda", () -> EntityType.Builder
+                    .of(KingdomNpcEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MASTER_GUARD_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomNpcEntity>> MASTER_MINE =
+            ENTITY_TYPES.register("mestre_mina", () -> EntityType.Builder
+                    .of(KingdomNpcEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MASTER_MINE_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomNpcEntity>> MASTER_FARM =
+            ENTITY_TYPES.register("mestre_fazenda", () -> EntityType.Builder
+                    .of(KingdomNpcEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MASTER_FARM_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomNpcEntity>> MASTER_CARPENTER =
+            ENTITY_TYPES.register("mestre_carpinteiro", () -> EntityType.Builder
+                    .of(KingdomNpcEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MASTER_CARPENTER_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomNpcEntity>> MASTER_CLERIC =
+            ENTITY_TYPES.register("mestre_clerigo", () -> EntityType.Builder
+                    .of(KingdomNpcEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(MASTER_CLERIC_KEY));
+
+    public static final DeferredHolder<EntityType<?>, EntityType<KingdomNpcEntity>> KINGDOM_CLERIC =
+            ENTITY_TYPES.register("clerigo", () -> EntityType.Builder
+                    .of(KingdomNpcEntity::new, MobCategory.CREATURE)
+                    .sized(0.6F, 1.8F)
+                    .clientTrackingRange(8)
+                    .build(KINGDOM_CLERIC_KEY));
 
     public static final DeferredHolder<EntityType<?>, EntityType<OrcInvasionMob>> ORC_NV1 =
             ENTITY_TYPES.register("orc_nv1", () -> EntityType.Builder
@@ -209,6 +281,12 @@ public class ModEntities {
     public static void registerAttributes(EntityAttributeCreationEvent event) {
         event.put(KINGDOM_GUARD.get(), KingdomGuardEntity.createAttributes().build());
         event.put(KINGDOM_KING.get(), KingdomNpcEntity.createAttributes().build());
+        event.put(MASTER_GUARD.get(), KingdomNpcEntity.createAttributes().build());
+        event.put(MASTER_MINE.get(), KingdomNpcEntity.createAttributes().build());
+        event.put(MASTER_FARM.get(), KingdomNpcEntity.createAttributes().build());
+        event.put(MASTER_CARPENTER.get(), KingdomNpcEntity.createAttributes().build());
+        event.put(MASTER_CLERIC.get(), KingdomNpcEntity.createAttributes().build());
+        event.put(KINGDOM_CLERIC.get(), KingdomNpcEntity.createAttributes().build());
         event.put(ORC_NV1.get(), OrcInvasionMob.createOrcAttributes().build());
         event.put(FERA_DO_PANTANO.get(), OrcInvasionMob.createFeraAttributes().build());
         event.put(VERME.get(), OrcInvasionMob.createVermeAttributes().build());
