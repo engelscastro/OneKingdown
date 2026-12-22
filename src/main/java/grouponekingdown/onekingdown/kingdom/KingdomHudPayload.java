@@ -9,6 +9,9 @@ import net.minecraft.resources.Identifier;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public record KingdomHudPayload(
         int ores,
         int wood,
@@ -24,8 +27,17 @@ public record KingdomHudPayload(
         int tier,
         int totalCitizens,
         int maxCitizens,
-        int deityOrdinal
+        int deityOrdinal,
+        List<RankingEntry> rankings
 ) implements CustomPacketPayload {
+
+    public record RankingEntry(
+            String ownerName,
+            int tier,
+            int level,
+            int score,
+            boolean isSelf
+    ) {}
 
     public static final CustomPacketPayload.Type<KingdomHudPayload> TYPE =
             new CustomPacketPayload.Type<>(Identifier.fromNamespaceAndPath(Onekingdown.MODID, "kingdom_hud"));
@@ -51,25 +63,53 @@ public record KingdomHudPayload(
         buf.writeInt(payload.totalCitizens);
         buf.writeInt(payload.maxCitizens);
         buf.writeInt(payload.deityOrdinal);
+
+        List<RankingEntry> list = payload.rankings != null ? payload.rankings : List.of();
+        buf.writeInt(list.size());
+        for (RankingEntry entry : list) {
+            buf.writeUtf(entry.ownerName());
+            buf.writeInt(entry.tier());
+            buf.writeInt(entry.level());
+            buf.writeInt(entry.score());
+            buf.writeBoolean(entry.isSelf());
+        }
     }
 
     private static KingdomHudPayload read(RegistryFriendlyByteBuf buf) {
+        int ores = buf.readInt();
+        int wood = buf.readInt();
+        int food = buf.readInt();
+        int guards = buf.readInt();
+        int miners = buf.readInt();
+        int farmers = buf.readInt();
+        int lumberjacks = buf.readInt();
+        int builders = buf.readInt();
+        int animals = buf.readInt();
+        int monsters = buf.readInt();
+        int level = buf.readInt();
+        int tier = buf.readInt();
+        int totalCitizens = buf.readInt();
+        int maxCitizens = buf.readInt();
+        int deityOrdinal = buf.readInt();
+
+        int count = buf.readInt();
+        List<RankingEntry> rankings = new ArrayList<>(Math.max(0, count));
+        for (int i = 0; i < count; i++) {
+            rankings.add(new RankingEntry(
+                    buf.readUtf(),
+                    buf.readInt(),
+                    buf.readInt(),
+                    buf.readInt(),
+                    buf.readBoolean()
+            ));
+        }
+
         return new KingdomHudPayload(
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt(),
-                buf.readInt()
+                ores, wood, food,
+                guards, miners, farmers, lumberjacks, builders,
+                animals, monsters,
+                level, tier, totalCitizens, maxCitizens, deityOrdinal,
+                rankings
         );
     }
 

@@ -6,7 +6,7 @@
 
 ## 1. Visão Geral do Projeto
 
-O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecraft 26.3 (NeoForge 26.3.0.117)**. Ele transforma a experiência multiplayer/singleplayer em um sistema de construção, economia, recrutamento, divindades, heróis, magos elementais, defesa de reinos e ambientação sonora medieval.
+O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecraft 26.3 (NeoForge 26.3.0.117)**. Ele transforma a experiência multiplayer/singleplayer em um sistema de construção, economia, recrutamento, divindades, heróis, magos elementais, defesa de reinos, guerra autônoma entre reinos NPC, ranking em tempo real e ambientação sonora medieval.
 
 ### Funcionalidades Implementadas
 
@@ -20,10 +20,17 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
   * **Sincronização Inteligente:** `KingdomManager` monitora a posição do jogador (`findKingdomNear(pos, 16)` para não cortar o som na borda da muralha) e só envia `KingdomAudioPayload` quando o modo muda (`NONE`, `CITY`, `INVASION`). `InvasionManager` dispara `"INVASION"` + `"HORN"` ao iniciar e `"VICTORY"` ao vencer.
   * **Controle Anti-Sobreposição (`KingdomSoundManager`):** Interrompe continuamente o `MusicManager` vanilla enquanto uma trilha medieval está ativa e aplica atrasos dedicados (`70` ticks após trombeta, `110` ticks após fanfarra de vitória e `20` ticks entre loops) para impedir cortes abruptos ou sobreposição de faixas.
 
-* **Sistema de Reinos, Salas e Performance:** Criação de reinos individuais com formação circular ao redor do centro da sala, lobby aéreo de espera e suporte para até 5 jogadores/NPCs por sala dinâmica (com opções de mapa Aberto/Fechado e tamanho `Pequeno 300`, `Médio 600` ou `Grande 1000`).
+* **Sistema de Reinos, Salas, Terreno Adaptativo e Performance:** Criação de reinos individuais com formação circular ao redor do centro da sala, lobby aéreo de espera e suporte para até 5 jogadores/NPCs por sala dinâmica (com opções de mapa Aberto/Fechado e tamanho `Pequeno 300`, `Médio 600` ou `Grande 1000`).
 
   * **Busca de Formação Sem Chunks (`KingdomManager.ensureRoomFormationInitialized`):** A busca do centro e dos slots em terra firme usa amostragem matemática direta via `ChunkGenerator.getBaseHeight(...)` (`WORLD_SURFACE_WG` / `OCEAN_FLOOR_WG`) e `level.getUncachedNoiseBiome(...)` (`QuartPos`), eliminando o congelamento síncrono de chunks (\~123s → poucos milissegundos).
+  * **Nivelamento Adaptativo ao Terreno (`computeBestKingdomSurfaceY` + `getFastCornersPenalty`):** Em vez de forçar todos os reinos para `Y = 63` (o que criava "buracos" cercados por montanhas), `computeBestKingdomSurfaceY` calcula a altura média real da superfície ao redor do centro do reino, e `getFastCornersPenalty` penaliza desníveis acentuados (`diff > 6`) entre o centro e os cantos para priorizar áreas planas.
   * Cada reino inicia com **4 Guardas Reais**, 1 Mineiro, 1 Fazendeiro, 1 Madeireiro, 1 Construtor Real e o **Herói da Divindade escolhida**.
+
+* **Evolução Automática e Guerra entre Reinos NPC (`KingdomManager` + `NpcKingdomWarManager`):**
+
+  * **Progressão Autônoma de Reinos NPC (`tickNpcKingdomProgression`):** No tick do servidor, Reinos NPC executam produção de recursos, reparo de estruturas (`StructureHealthManager.tickBuilderRepair`), barras de vida e ganham **30 XP a cada 30 segundos** (`NPC_PROGRESS_INTERVAL_SECONDS = 30`, `NPC_XP_PER_CYCLE = 30`). Ao subir de Era, atualizam castelo/estruturas automaticamente com aviso no chat e recrutam guardas gradualmente (`2 + currentTier * 2`).
+  * **Guerra entre Reinos (`NpcKingdomWarManager`):** A cada **90 segundos** (primeiro ataque após 45s, limite de 10 soldados simultâneos), um Reino NPC lança um esquadrão de soldados (`minecraft:vindicator` via `BuiltInRegistries.ENTITY_TYPE`, com quantidade, vida e espada escalando conforme a Era) contra **outro Reino NPC** ou contra o **reino do jogador**.
+  * **Marcha, Combate e Defesa Ativa (`rallyKingdomDefenders`):** Os soldados marcham com carregamento dinâmico de chunks e anti-travamento (`handleUnstuck`), atacam NPCs, jogadores (fora do Criativo) e causam dano real às estruturas via `StructureHealthManager`. Quando o alvo é o jogador, dispara o diálogo de emergência do Rei. Ao entrarem no raio de 65 blocos do reino alvo, `rallyKingdomDefenders` mobiliza os guardas do reino atacado para contra-atacar.
 
 * **Sistema de Divindades por Era (`KingdomDeity` + `DeityPowerManager`):**
 
@@ -141,7 +148,7 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
   * **Spawn no Piso Térreo do Castelo (`findSafeCastleGroundPos` + `tryGroundSpot`):** Impede que Guardas e Heróis nasçam ou fiquem presos no telhado.
   * **Status e Prioridade:** **`[Ocioso]`** (`IDLE`) → **`[Em Guarda]`** (`GUARDING`) → **`[Patrulhando]`** (`PATROLLING`).
 
-* **GUIs, Pergaminho Medieval e HUD:**
+* **GUIs, Pergaminho Medieval, HUD e Ranking de Reinos:**
 
   * **Configuração de Sala (`RoomSetupScreen`):** Seleção de quantidade de reinos (1–5), papel (`Host`/`NPC`/`Player`), **Divindade** com resumo do poder da Era 1, cor da bandeira, mapa Aberto/Fechado e tamanho do mapa.
   * **Pergaminho Real do General (`[G]` — `GeneralCommandScreen`):** Interface 100% customizada em estilo RPG medieval (rolos de madeira com ponteiras douradas, folha de pergaminho, botões próprios sem visual cinza padrão do Minecraft e tinta preto-carvão sem sombra borrada). Possui 3 abas:
@@ -150,11 +157,11 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
     * **Divindade:** Exibe nome, domínio, Era atual, Herói consagrado, cartões das Eras 1–4 (`[ATIVA]` / `[Bloqueada]`) e botões rápidos **`Ativar Poder (Era 4)`** e **`Chamar Herói`**.
   * **Minimapa (`KingdomMinimapOverlay`):** Inicia em modo **zoom out (`0.25x`)** para visão ampla do território, alternável ciclicamente via tecla **`[Z]`** (`0.25x`, `0.5x`, `1x`, `2x`), além de `[M]` (ocultar) e `[J]` (tela cheia).
   * **Recrutamento (`RecruiterScreen`):** Pergaminho com abas duplas no Quartel e Carpintaria, 4 abas elementais no Mago Mestre (`Fogo | Gelo | Elét. | Terra`), custos Nv. 1–5 e validação visual em tempo real.
-  * **HUD Recolhível (`[H]` — `KingdomHudOverlay`):** Painel no canto superior direito sincronizado via `KingdomHudPayload` (**15 campos**, incluindo `deityOrdinal`).
+  * **HUD Recolhível (`[H]` — `KingdomHudOverlay`) + Ranking de Reinos:** Painel no canto superior direito sincronizado via `KingdomHudPayload` (15 campos + `List<RankingEntry> rankings`). Logo abaixo do painel principal, exibe o **Ranking de Reinos** ordenado por pontuação (`Tier × 500 + Nível × 100 + Cidadãos × 15 + Guardas × 25`), destacando o próprio jogador em verde e o líder em dourado.
 
 * **Sistema Modular de Invasões PvE:**
 
-  * Baseado em `InvasionRegistry` + `InvasionDefinition`, com barra de progresso (`ServerBossEvent`), marchas guiadas, áudio épico (trombeta, batalha com sino e fanfarra de vitória) e comando `/invasao` (`start`, `stop`, `status`).
+  * Baseado em `InvasionRegistry` + `InvasionDefinition`, com barra de progresso (`ServerBossEvent`), marchas guiadas com passo de `14` blocos e anti-travamento baseado em aproximação real (`TAG_INV_LAST_DIST` / `handleProgressAndUnstuck`, inclusive ao cercar estruturas), áudio épico (trombeta, batalha com sino e fanfarra de vitória) e comando `/invasao` (`start`, `stop`, `status`).
   * **Invasão Orc Nv. 1 (`orc_invasion_lv1`):** Nível 7, sem `.nbt`, 2 ondas (`orc_nv1`, `fera_do_pantano`, `verme`).
   * **Invasão Drow (`drow_invasion`):** Nível 12, sem `.nbt`, 3 ondas (`drow_1`, `drow_2`, `drow_3`, `escorpiao_drow`, `minecraft:spider`).
   * **Invasão da Cidadela Infernal (`infernal_citadel`):** Tier 5, carrega `infernal_blackstone_citadel.nbt` e restaura o terreno ao término.
@@ -182,14 +189,14 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
     * As `ModelLayerLocation` são registradas em `EntityRenderersEvent.RegisterLayerDefinitions` e os renderers em `EntityRenderersEvent.RegisterRenderers`.
  3. **Geometria Customizada no Mundo (`SubmitCustomGeometryEvent`):**
     * Para desenhar hologramas/quads 3D no mundo (como o preview em `StructurePlacementManager`), registre `SubmitCustomGeometryEvent` no `NeoForge.EVENT_BUS`, use `event.getLevelRenderState().cameraRenderState.pos` e envie vértices via `event.getSubmitNodeCollector().submitCustomGeometry(poseStack, RenderTypes.debugQuads(), (pose, consumer) -> ...)`.
- 4. **Constantes de Entidades Vanilla (`EntityTypes`):**
-    * Constantes como `LIGHTNING_BOLT` e `WOLF` foram movidas de `EntityType` para **`net.minecraft.world.entity.EntityTypes`**.
-    * Alternativamente, para lookup por string, use `BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.fromNamespaceAndPath("minecraft", "villager"))`.
+ 4. **Constantes de Entidades Vanilla (`EntityTypes` / `BuiltInRegistries`):**
+    * Constantes como `LIGHTNING_BOLT`, `WOLF` e `VINDICATOR` foram movidas de `EntityType` para **`net.minecraft.world.entity.EntityTypes`**.
+    * Para lookup seguro por string (sem depender de constantes estáticas), use `BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.fromNamespaceAndPath("minecraft", "vindicator"))`.
  5. **Sons (`SoundEvents` e `ModSounds`):**
     * Constantes legadas como `SoundEvents.WOLF_AMBIENT` não existem mais diretamente. Prefira constantes confirmadas como `SoundEvents.BONE_MEAL_USE`, `SoundEvents.ENCHANTMENT_TABLE_USE`, `SoundEvents.WITHER_AMBIENT`, `SoundEvents.RAID_HORN.value()` ou `SoundEvents.TOTEM_USE`.
     * Sons customizados são registrados via `DeferredRegister.create(Registries.SOUND_EVENT, Onekingdown.MODID)` com `SoundEvent.createVariableRangeEvent(id)` e reproduzidos no cliente via `SimpleSoundInstance.forMusic(...)` / `SimpleSoundInstance.forUI(...)`.
  6. **PersistentData (`CompoundTag`):**
-    * Métodos como `getString(...)`, `getInt(...)`, `getLong(...)`, `getList(...)`, `getCompound(...)` e `getBoolean(...)` retornam `Optional` no 26.3.
+    * Métodos como `getString(...)`, `getInt(...)`, `getLong(...)`, `getDouble(...)`, `getList(...)`, `getCompound(...)` e `getBoolean(...)` retornam `Optional` no 26.3.
  7. **Permissões de Comandos (`Commands`):**
     * `source.hasPermission(2)` foi removido. Use `Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)`.
  8. **Barra de Chefe (`ServerBossEvent`):**
@@ -277,21 +284,23 @@ OneKingdown/
         │   │   └── OrcInvasionMob.java             # Classe base com IA e atributos dos mobs das invasões
         │   ├── structure/
         │   │   ├── BuildableStructure.java         # Catálogo (enum) incluindo TORRE_MAGO (Era 3), IGREJA_NV1/2, TORRE_VIGIA_NV2 e MINA_NV1..3
-        │   │   └── ProgressiveStructureBuilder.java# Construção camada a camada, orientação da porta, bônus (Mystra) e luz 3D
+        │   │   ├── ProgressiveStructureBuilder.java# Construção camada a camada, orientação da porta, bônus (Mystra) e luz 3D
+        │   │   └── StructureHealthManager.java     # Vida das estruturas, dano por invasores/guerra e reparo pelo Construtor
         │   ├── kingdom/
         │   │   ├── KingdomDeity.java               # Enum das 5 Divindades, descrições por Era e multiplicadores
         │   │   ├── DeityPowerManager.java          # Passivos por tick, combate/abate, poder ativo Era 4 e gestão de Heróis
         │   │   ├── KingdomData.java                # Modelo de dados, slotDeities, deityOrdinal, hasMageTower, OccupiedArea e limite global
-        │   │   ├── KingdomManager.java             # Busca rápida sem chunks, carência de login (5s), salas, áudio por território, tick e HUD
+        │   │   ├── KingdomManager.java             # Busca sem chunks, altura adaptativa, evolução NPC, guerra, áudio, ranking e HUD
+        │   │   ├── NpcKingdomWarManager.java       # Guerra entre reinos NPC e ataques ao jogador, marcha, dano a estruturas e defesa ativa
         │   │   ├── KingdomNpcManager.java          # NPCs, LAST_INTERACTED_NPC, faceEntityToward, reconciliação segura, ordens individuais e /reino definir
         │   │   ├── CastleStructureBuilder.java     # Terraplanagem, minas subterrâneas (novo_mina_nv1..3), baú frontal
         │   │   ├── KingdomEvents.java              # Spawn cap, proteção NPC, morte de Herói/cidadãos e comandos /reino
-        │   │   ├── KingdomHudPayload.java          # Registro de payloads e pacote da HUD (15 campos incluindo deityOrdinal)
-        │   │   └── KingdomHudOverlay.java          # Renderização da HUD recolhível [H] completa
+        │   │   ├── KingdomHudPayload.java          # Registro de payloads e pacote da HUD (15 campos + List<RankingEntry>)
+        │   │   └── KingdomHudOverlay.java          # Renderização da HUD recolhível [H] e painel de Ranking de Reinos
         │   └── invasion/
         │       ├── InvasionDefinition.java         # Record que define o molde de qualquer invasão
         │       ├── InvasionRegistry.java           # Registro central (ORC_INVASION_LV1, DROW_INVASION, INFERNAL_CITADEL)
-        │       ├── InvasionManager.java            # Ciclo de vida, nível do mar, ondas, marcha, boss bar e áudio de invasão
+        │       ├── InvasionManager.java            # Ciclo de vida, ondas, marcha (passo 14 + anti-travamento real), boss bar e áudio
         │       └── InvasionCommand.java            # Comando /invasao (start, stop, status)
         └── resources/
             ├── META-INF/
@@ -369,18 +378,19 @@ OneKingdown/
   * `onRegisterRenderers(EntityRenderersEvent.RegisterRenderers)` → registra `KingdomGuardRenderer`, `KingdomHumanoidRenderer` (Rei, Mestres incluindo `MASTER_MAGE`, Clérigo, 4 Magos Elementais e 5 Heróis), `TapeteVoadorRenderer` e os `SimpleMobRenderer` das invasões.
   * `onClientSetup(FMLClientSetupEvent)` → registra overlays de HUD, minimapa, comandos do General, diálogo do Rei, `WorldMapCache`, **`KingdomSoundManager::onClientTick`** e **`StructurePlacementManager::onSubmitCustomGeometry`**.
 
-### 5.2. Fluxo de Sincronização da HUD (Server → Client)
+### 5.2. Fluxo de Sincronização da HUD e Ranking (Server → Client)
 
 1. **Coleta no Servidor (`KingdomManager.sendHudSnapshot`):**
    * Quando `allowReconcile == true` (fora da carência de 5s do login), chama `KingdomNpcManager.reconcileLiveNpcCounts(overworld, kingdom)`.
    * Varre todos os `BlockEntity` que implementam `Container` dentro dos limites do reino contabilizando `ores`, `wood` e `food`.
    * Varre entidades `Animal` e `Monster` dentro da `AABB` do território.
-   * Envia `KingdomHudPayload` (**15 inteiros**, incluindo `deityOrdinal`) via `PacketDistributor.sendToPlayer(player, payload)`.
+   * Monta e ordena `List<KingdomHudPayload.RankingEntry>` para todos os reinos da sala usando `computeKingdomScore(k)` (`currentTier * 500 + level * 100 + totalCitizens * 15 + guardsCount * 25`).
+   * Envia `KingdomHudPayload` via `PacketDistributor.sendToPlayer(player, payload)`.
 2. **Transporte (`KingdomHudPayload`):**
-   * `record` implementando `CustomPacketPayload` com ID `onekingdown:kingdom_hud`, contendo `ores`, `wood`, `food`, `guards`, `miners`, `farmers`, `lumberjacks`, `builders`, `animals`, `monsters`, `level`, `tier`, `totalCitizens`, `maxCitizens` e `deityOrdinal`.
+   * `record` implementando `CustomPacketPayload` com ID `onekingdown:kingdom_hud`, contendo `ores`, `wood`, `food`, `guards`, `miners`, `farmers`, `lumberjacks`, `builders`, `animals`, `monsters`, `level`, `tier`, `totalCitizens`, `maxCitizens`, `deityOrdinal` e `rankings` (`List<RankingEntry>`).
    * Centraliza o registro de todos os payloads de rede do mod em `registerPayloads`, incluindo `KingdomAudioPayload`.
 3. **Renderização (`KingdomHudOverlay`):**
-   * Painel recolhível no canto superior direito alternado pela tecla **`H`**, exibindo todas as categorias de tropas/trabalhadores e `Cidadaos: X/Y` na linha inferior.
+   * Painel recolhível no canto superior direito alternado pela tecla **`H`**, exibindo recursos, tropas/trabalhadores, `Cidadaos: X/Y` e, logo abaixo, o bloco **Ranking de Reinos** (até 5 reinos visíveis).
 
 ### 5.3. Sistema de Divindades e Heróis (`KingdomDeity` + `DeityPowerManager` + `DeityHeroEntity`)
 
@@ -395,9 +405,10 @@ OneKingdown/
 * **Comandos `/reino`:**
   * `/reino info`, `/reino divindade`, `/reino poder`, `/reino heroi [chamar]`, `/reino codigo`, `/reino casa`, `/reino contratar <unidade>`, `/reino definir <unidade> <qtd>`, `/reino listar`, `/reino addxp <qtd>`, `/reino sala_max <1..5>`.
 
-### 5.4. Sistema de NPCs, Tropas Individuais, Magos e Construções
+### 5.4. Sistema de NPCs, Tropas Individuais, Magos, Guerra NPC e Construções
 
 * **Ordens Individuais (`TroopCommandPayload` + `KingdomNpcManager`):** O General escolhe o alvo (`GUARD`, `CLERIC`, `MAGE`, `HERO` ou `ALL`) e a quantidade no menu `[G]`. `matchesTargetFilter` filtra apenas o grupo selecionado, e `tickClericHealing` retorna `boolean` para que Clérigos sigam suas ordens táticas quando não houver aliados feridos por perto.
+* **Evolução e Guerra NPC (`KingdomManager` + `NpcKingdomWarManager`):** Reinos NPC ganham XP, sobem de Era, recrutam guardas, reparam estruturas e enviam esquadrões de guerra entre si e contra o jogador. `rallyKingdomDefenders` garante que os guardas do reino atacado reajam imediatamente aos invasores.
 * **Ancoragem no Invocador (`LAST_INTERACTED_NPC` + `findSpawnBesideSummoner`):** Ao contratar pela GUI ou comando, o NPC nasce ao redor do Mestre com quem o jogador interagiu por último (ou do Mestre vivo daquele papel).
 * **Spawn Seguro no Castelo (`KingdomNpcManager.findSafeCastleGroundPos`):** Valida o piso térreo (`centerY .. centerY + 3`) e o pátio frontal `+Z`, evitando que Guardas e Heróis nasçam ou fiquem presos no telhado.
 * **Mina Subterrânea (`CastleStructureBuilder.tryPlaceMineNbt` + `KingdomNpcManager`):** Usa `novo_mina_nv1/2/3.nbt` rotacionados em `CLOCKWISE_90`, com baú único frontal (`getMineFrontChestPos`) e Mineiros restritos ao subsolo (`findSafeMineInteriorPos`).
@@ -411,6 +422,7 @@ OneKingdown/
   * `ORC_INVASION_LV1`: ID `orc_invasion_lv1`, `structureId = null`, disparada no **Nível 7**, 2 ondas, 5 inimigos base, barra verde.
   * `DROW_INVASION`: ID `drow_invasion`, `structureId = null`, disparada no **Nível 12**, 3 ondas, 6 inimigos base, barra roxa.
   * `INFERNAL_CITADEL`: ID `infernal_citadel`, disparada no **Tier 5**, 3 ondas, 6 inimigos base, barra vermelha, estrutura `onekingdown:infernal_blackstone_citadel`.
+* **Navegação e Anti-Travamento (`InvasionManager`):** Passo de navegação de `14` blocos (`moveInvaderStepToward`) e `handleProgressAndUnstuck` monitorando redução real da distância (`TAG_INV_LAST_DIST`), destravando mobs em rios, encostas e bordas de estruturas.
 * **`InvasionCommand`:** `/invasao start <id>`, `/invasao stop`, `/invasao status`.
 
 ### 5.6. Sistema de Áudio Medieval (`sound/` + `client/KingdomSoundManager.java`)
@@ -464,7 +476,7 @@ git push origin main
 4. **Estruturas Dedicadas por Tier e HUD:**
    * Adicionar schematics `.nbt` dedicados para `carpenter_tier_1..5` e `barracks_tier_1..5`.
    * Exibir os contadores de `Clerigos`, `Magos` e status/cooldown da `Divindade` diretamente no painel recolhível `[H]` (`KingdomHudPayload` + `KingdomHudOverlay`).
-5. **Invasões PvP e Salas Dinâmicas (até 5 jogadores):**
-   * Mecânica de ataque entre reinos vizinhos na mesma sala.
+5. **Guerra PvP e Diplomacia entre Reinos:**
+   * Permitir que jogadores enviem tropas para atacar reinos vizinhos (NPC ou outros jogadores) diretamente pelo menu `[G]` e adicionar sistema de alianças/tréguas.
 6. **Localização:**
    * Criar `src/main/resources/assets/onekingdown/lang/pt_br.json` para tradução de teclas, subtítulos de sons (`subtitles.onekingdown.*`), nomes de entidades (incluindo os 5 Heróis, Mestres, Clérigo, Magos e o Tapete Voador) e mensagens.

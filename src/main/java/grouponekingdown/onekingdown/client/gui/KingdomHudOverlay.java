@@ -9,12 +9,17 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 
+import java.util.List;
+
 public class KingdomHudOverlay {
 
     private static final float SCALE = 0.70f;
     private static final int BOX_WIDTH = 186;
     private static final int EXPANDED_HEIGHT = 88;
     private static final int COLLAPSED_HEIGHT = 18;
+    private static final int RANK_HEADER_HEIGHT = 18;
+    private static final int RANK_ROW_HEIGHT = 11;
+    private static final int RANK_GAP = 4;
     private static final int MARGIN = 5;
 
     public static final KeyMapping TOGGLE_HUD_KEY = new KeyMapping(
@@ -84,13 +89,52 @@ public class KingdomHudOverlay {
             // Linha inferior: Limite global de cidadaos
             int citizensColor = data.totalCitizens() >= data.maxCitizens() ? 0xFFFF5555 : 0xFF55FF55;
             gui.text(font, "Cidadaos: " + data.totalCitizens() + "/" + data.maxCitizens(), 6, 75, citizensColor);
+
+            // Painel de Ranking de Evolucao dos Reinos logo abaixo
+            List<KingdomHudPayload.RankingEntry> rankings = data.rankings();
+            if (rankings != null && !rankings.isEmpty()) {
+                int rankY = boxHeight + RANK_GAP;
+                int visibleCount = Math.min(5, rankings.size());
+                int rankHeight = RANK_HEADER_HEIGHT + (visibleCount * RANK_ROW_HEIGHT) + 4;
+
+                gui.fill(0, rankY, BOX_WIDTH, rankY + rankHeight, 0x6610141D);
+                gui.outline(0, rankY, BOX_WIDTH, rankY + rankHeight, 0x77D4AF37);
+                gui.text(font, "Ranking de Reinos", 6, rankY + 5, 0xFFFFD700);
+                gui.horizontalLine(5, BOX_WIDTH - 6, rankY + 15, 0x55D4AF37);
+
+                for (int i = 0; i < visibleCount; i++) {
+                    KingdomHudPayload.RankingEntry entry = rankings.get(i);
+                    int rowY = rankY + RANK_HEADER_HEIGHT + (i * RANK_ROW_HEIGHT);
+
+                    String name = entry.ownerName();
+                    if (name.length() > 13) {
+                        name = name.substring(0, 12) + ".";
+                    }
+
+                    int rowColor = entry.isSelf()
+                            ? 0xFF55FF55
+                            : (i == 0 ? 0xFFFFD700 : 0xFFE0E0E0);
+
+                    String left = (i + 1) + ". " + name;
+                    String right = "E" + entry.tier() + " | " + entry.score() + " pts";
+
+                    gui.text(font, left, 6, rowY, rowColor);
+                    int rightWidth = font.width(right);
+                    gui.text(font, right, BOX_WIDTH - rightWidth - 6, rowY, rowColor);
+                }
+            }
         }
 
         gui.pose().popMatrix();
     }
 
     public static int getBottomY() {
-        int boxHeight = collapsed ? COLLAPSED_HEIGHT : EXPANDED_HEIGHT;
-        return MARGIN + Math.round(boxHeight * SCALE);
+        int totalHeight = collapsed ? COLLAPSED_HEIGHT : EXPANDED_HEIGHT;
+        KingdomHudPayload data = KingdomHudPayload.clientState;
+        if (!collapsed && data != null && data.rankings() != null && !data.rankings().isEmpty()) {
+            int visibleCount = Math.min(5, data.rankings().size());
+            totalHeight += RANK_GAP + RANK_HEADER_HEIGHT + (visibleCount * RANK_ROW_HEIGHT) + 4;
+        }
+        return MARGIN + Math.round(totalHeight * SCALE);
     }
 }

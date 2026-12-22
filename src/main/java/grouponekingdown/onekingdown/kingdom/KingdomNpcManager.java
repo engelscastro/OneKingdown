@@ -4,6 +4,7 @@ import grouponekingdown.onekingdown.network.KingDialoguePayload;
 import grouponekingdown.onekingdown.network.OpenRecruiterPayload;
 import grouponekingdown.onekingdown.npc.KingdomNpcEntity;
 import grouponekingdown.onekingdown.npc.ModEntities;
+import grouponekingdown.onekingdown.structure.StructureHealthManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -35,10 +36,7 @@ import net.minecraft.world.phys.AABB;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiPredicate;
 
 public class KingdomNpcManager {
@@ -72,8 +70,6 @@ public class KingdomNpcManager {
     public static final String ROLE_MAGE_UNIT = "MAGE_UNIT";
     public static final String ROLE_WORKER_UNIT = "WORKER_UNIT";
 
-    private static final Map<UUID, UUID> LAST_INTERACTED_NPC = new ConcurrentHashMap<>();
-
     private static boolean isCombatantRole(String role) {
         return ROLE_GUARD_UNIT.equals(role)
                 || ROLE_CLERIC_UNIT.equals(role)
@@ -89,61 +85,6 @@ public class KingdomNpcManager {
             case "HERO" -> ROLE_HERO_UNIT.equals(role);
             default -> isCombatantRole(role);
         };
-    }
-
-    private static Mob findLiveMaster(ServerLevel level, KingdomData.Kingdom kingdom, String masterRole) {
-        AABB searchBox = getKingdomEntitySearchBox(kingdom);
-        List<Entity> found = level.getEntities((Entity) null, searchBox, e ->
-                e instanceof Mob && e.isAlive()
-                        && kingdom.ownerUuid.equals(e.getPersistentData().getString(TAG_OWNER).orElse(""))
-                        && masterRole.equals(e.getPersistentData().getString(TAG_ROLE).orElse("")));
-        return found.isEmpty() ? null : (Mob) found.get(0);
-    }
-
-    private static Mob resolveSummoner(ServerLevel level, KingdomData.Kingdom kingdom,
-                                       ServerPlayer player, String expectedRole) {
-        if (player != null) {
-            UUID lastId = LAST_INTERACTED_NPC.get(player.getUUID());
-            if (lastId != null) {
-                Entity ent = level.getEntity(lastId);
-                if (ent instanceof Mob mob && mob.isAlive()) {
-                    String role = mob.getPersistentData().getString(TAG_ROLE).orElse("");
-                    if (expectedRole == null || expectedRole.equals(role)) {
-                        return mob;
-                    }
-                }
-            }
-        }
-        return (expectedRole != null) ? findLiveMaster(level, kingdom, expectedRole) : null;
-    }
-
-    private static BlockPos findSpawnAroundPos(ServerLevel level, BlockPos anchor, int index) {
-        int[][] ring = {
-                {1, 0}, {-1, 0}, {0, 1}, {0, -1},
-                {2, 0}, {-2, 0}, {0, 2}, {0, -2},
-                {1, 1}, {-1, 1}, {1, -1}, {-1, -1}
-        };
-        int[] off = ring[Math.floorMod(index, ring.length)];
-        int tx = anchor.getX() + off[0];
-        int tz = anchor.getZ() + off[1];
-        int ty = findSafeStandingY(level, tx, anchor.getY() - 1, tz);
-        return new BlockPos(tx, ty, tz);
-    }
-
-    private static BlockPos findSpawnBesideMaster(ServerLevel level, KingdomData.Kingdom kingdom,
-                                                  String masterRole, BlockPos fallbackBase, int index) {
-        Mob master = findLiveMaster(level, kingdom, masterRole);
-        BlockPos anchor = (master != null) ? master.blockPosition() : fallbackBase;
-        return findSpawnAroundPos(level, anchor, index);
-    }
-
-    private static BlockPos findSpawnBesideSummoner(ServerLevel level, KingdomData.Kingdom kingdom,
-                                                    Mob summoner, String masterRole,
-                                                    BlockPos fallbackBase, int index) {
-        if (summoner != null && summoner.isAlive()) {
-            return findSpawnAroundPos(level, summoner.blockPosition(), index);
-        }
-        return findSpawnBesideMaster(level, kingdom, masterRole, fallbackBase, index);
     }
 
     public static String getGuardStatus(Mob guard) {
@@ -678,6 +619,12 @@ public class KingdomNpcManager {
         for (Entity e : existing) {
             if (!e.isAlive()) continue;
 
+            String preRole = e.getPersistentData().getString(TAG_ROLE).orElse("");
+            if (ROLE_GUARD_LEADER.equals(preRole) || ROLE_MINE_MASTER.equals(preRole)
+                    || ROLE_FARM_MASTER.equals(preRole) || ROLE_CARPENTER_MASTER.equals(preRole)
+                    || ROLE_CLERIC_MASTER.equals(preRole) || ROLE_MAGE_MASTER.equals(preRole)) {
+                e.getPersistentData().putBoolean(TAG_PROTECTED, false);
+            }
             if (e instanceof LivingEntity living && living.getPersistentData().getBoolean(TAG_PROTECTED).orElse(false)) {
                 living.setHealth(living.getMaxHealth());
             }
@@ -790,6 +737,12 @@ public class KingdomNpcManager {
                         e.discard();
                         continue;
                     }
+                    if (e.getY() > kingdom.centerY + 5
+                            && Math.abs(e.getBlockX() - kingdom.centerX) <= 16
+                            && Math.abs(e.getBlockZ() - kingdom.centerZ) <= 16) {
+                        BlockPos groundPos = findSafeCastleGroundPos(level, kingdom, kingdom.centerX, kingdom.centerZ + 4, currentGuards + 1);
+                        e.teleportTo(groundPos.getX() + 0.5, groundPos.getY(), groundPos.getZ() + 0.5);
+                    }
                     if (e instanceof Mob guardMob) {
                         DeityPowerManager.applyUnitDeityBonuses(level, kingdom, guardMob, ROLE_GUARD_UNIT);
                     }
@@ -878,32 +831,32 @@ public class KingdomNpcManager {
 
         if (!hasGuardLeader) {
             spawnStationaryNpc(level, kingdom, ROLE_GUARD_LEADER, "§c§lLíder da Guarda",
-                    guardLeaderPos.getX() + 0.5, guardLeaderY, guardLeaderPos.getZ() + 0.5, true, 90.0f);
+                    guardLeaderPos.getX() + 0.5, guardLeaderY, guardLeaderPos.getZ() + 0.5, false, 90.0f);
         }
 
         if (!hasMineMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_MINE_MASTER, "§b§lMestre da Mina",
-                    mineMasterPos.getX() + 0.5, mineMasterY, mineMasterPos.getZ() + 0.5, true, -90.0f);
+                    mineMasterPos.getX() + 0.5, mineMasterY, mineMasterPos.getZ() + 0.5, false, -90.0f);
         }
 
         if (!hasFarmMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_FARM_MASTER, "§a§lMestre da Fazenda",
-                    farmMasterPos.getX() + 0.5, farmMasterY, farmMasterPos.getZ() + 0.5, true, 0.0f);
+                    farmMasterPos.getX() + 0.5, farmMasterY, farmMasterPos.getZ() + 0.5, false, 0.0f);
         }
 
         if (!hasCarpenterMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_CARPENTER_MASTER, "§6§lMestre Carpinteiro",
-                    carpenterMasterPos.getX() + 0.5, carpenterMasterY, carpenterMasterPos.getZ() + 0.5, true, 180.0f);
+                    carpenterMasterPos.getX() + 0.5, carpenterMasterY, carpenterMasterPos.getZ() + 0.5, false, 180.0f);
         }
 
         if (kingdom.hasChurch && !hasClericMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_CLERIC_MASTER, "§d§lMestre Clérigo",
-                    churchPos.getX() + 0.5, churchY, churchPos.getZ() + 0.5, true, 0.0f);
+                    churchPos.getX() + 0.5, churchY, churchPos.getZ() + 0.5, false, 0.0f);
         }
 
         if (kingdom.hasMageTower && !hasMageMaster) {
             spawnStationaryNpc(level, kingdom, ROLE_MAGE_MASTER, "§b§lMago Mestre",
-                    mageTowerPos.getX() + 0.5, mageTowerY, mageTowerPos.getZ() + 0.5, true, 0.0f);
+                    mageTowerPos.getX() + 0.5, mageTowerY, mageTowerPos.getZ() + 0.5, false, 0.0f);
         }
 
         if (!hasBuilder) {
@@ -1022,7 +975,7 @@ public class KingdomNpcManager {
         CompoundTag tag = npc.getPersistentData();
         tag.putString(TAG_ROLE, role);
         tag.putString(TAG_OWNER, kingdom.ownerUuid);
-        tag.putBoolean(TAG_PROTECTED, true);
+        tag.putBoolean(TAG_PROTECTED, false);
         tag.putBoolean(TAG_EXTRA_MASTER, true);
 
         level.addFreshEntity(npc);
@@ -1043,16 +996,15 @@ public class KingdomNpcManager {
     }
 
     private static Mob spawnBuilderUnit(ServerLevel level, KingdomData.Kingdom kingdom) {
-        return spawnBuilderUnit(level, kingdom, findLiveMaster(level, kingdom, ROLE_CARPENTER_MASTER));
-    }
-
-    private static Mob spawnBuilderUnit(ServerLevel level, KingdomData.Kingdom kingdom, Mob summoner) {
         Mob builder = createMob(level, "villager");
         if (builder == null) return null;
 
-        BlockPos spawnPos = findSpawnBesideSummoner(level, kingdom, summoner,
-                ROLE_CARPENTER_MASTER, kingdom.getCarpenterPos(), 0);
-        builder.setPos(spawnPos.getX() + 0.5, spawnPos.getY(), spawnPos.getZ() + 0.5);
+        BlockPos carpFront = getCarpenterMasterPos(level, kingdom);
+        int bx = carpFront.getX() - 2;
+        int bz = carpFront.getZ();
+        int by = findSafeStandingY(level, bx, kingdom.getCarpenterPos().getY(), bz);
+
+        builder.setPos(bx + 0.5, by, bz + 0.5);
         builder.setCustomName(Component.literal("§6§lConstrutor Real"));
         builder.setCustomNameVisible(true);
         builder.setPersistenceRequired();
@@ -1093,15 +1045,14 @@ public class KingdomNpcManager {
     }
 
     private static void spawnGuardUnit(ServerLevel level, KingdomData.Kingdom kingdom, int index) {
-        spawnGuardUnit(level, kingdom, index, findLiveMaster(level, kingdom, ROLE_GUARD_LEADER));
-    }
-
-    private static void spawnGuardUnit(ServerLevel level, KingdomData.Kingdom kingdom, int index, Mob summoner) {
         Mob guard = ModEntities.KINGDOM_GUARD.get().create(level, EntitySpawnReason.COMMAND);
         if (guard == null) return;
 
-        BlockPos spawnPos = findSpawnBesideSummoner(level, kingdom, summoner,
-                ROLE_GUARD_LEADER, kingdom.getBarracksPos(), index);
+        int offsetX = ((index % 4) - 2) * 2 + 1;
+        int offsetZ = 4 + (index / 4) * 2;
+        int gx = kingdom.centerX + offsetX;
+        int gz = kingdom.centerZ + offsetZ;
+        BlockPos spawnPos = findSafeCastleGroundPos(level, kingdom, gx, gz, index + 1);
         guard.setPos(spawnPos.getX() + 0.5, spawnPos.getY(), spawnPos.getZ() + 0.5);
         guard.setPersistenceRequired();
         equipUnitByLevel(guard, "WARRIOR", 1);
@@ -1172,12 +1123,6 @@ public class KingdomNpcManager {
 
         faceEntityToward(target, player);
 
-        if (ROLE_GUARD_LEADER.equals(role) || ROLE_MINE_MASTER.equals(role)
-                || ROLE_FARM_MASTER.equals(role) || ROLE_CARPENTER_MASTER.equals(role)
-                || ROLE_CLERIC_MASTER.equals(role) || ROLE_MAGE_MASTER.equals(role)) {
-            LAST_INTERACTED_NPC.put(player.getUUID(), target.getUUID());
-        }
-
         ItemStack held = player.getMainHandItem();
 
         switch (role) {
@@ -1200,9 +1145,7 @@ public class KingdomNpcManager {
                 }
             }
             case ROLE_HERO_UNIT -> DeityPowerManager.sendHeroStatus(overworld, player, kingdom, false);
-            case ROLE_BUILDER_UNIT -> player.sendSystemMessage(Component.literal(
-                    "§6[Construtor] §fPronto para construir, General! Pressione §e[G]§f e escolha uma estrutura ou a Muralha."
-            ));
+            case ROLE_BUILDER_UNIT -> StructureHealthManager.requestRepair(overworld, player, kingdom);
             case ROLE_GUARD_LEADER -> openRecruiterGui(player, "GUARD");
             case ROLE_MINE_MASTER -> openRecruiterGui(player, "MINE");
             case ROLE_FARM_MASTER -> openRecruiterGui(player, "FARM");
@@ -1451,9 +1394,8 @@ public class KingdomNpcManager {
         switch (unitType) {
             case "WARRIOR", "ARCHER" -> {
                 if (!payLeveledUnitCost(player, kingdom, "Quartel", clampedLevel)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_GUARD_LEADER);
                 kingdom.guardsCount++;
-                spawnLeveledGuard(overworld, kingdom, unitType, clampedLevel, kingdom.guardsCount, summoner);
+                spawnLeveledGuard(overworld, kingdom, unitType, clampedLevel, kingdom.guardsCount);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 String nome = "ARCHER".equals(unitType) ? "Arqueiro" : "Guerreiro";
@@ -1464,9 +1406,8 @@ public class KingdomNpcManager {
             }
             case "MINER" -> {
                 if (!payLeveledUnitCost(player, kingdom, "Mina", clampedLevel)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_MINE_MASTER);
                 kingdom.minersCount++;
-                spawnLeveledWorker(overworld, kingdom, "MINER", clampedLevel, summoner);
+                spawnLeveledWorker(overworld, kingdom, "MINER", clampedLevel);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1476,9 +1417,8 @@ public class KingdomNpcManager {
             }
             case "FARMER" -> {
                 if (!payLeveledUnitCost(player, kingdom, "Plantacao", clampedLevel)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_FARM_MASTER);
                 kingdom.farmersCount++;
-                spawnLeveledWorker(overworld, kingdom, "FARMER", clampedLevel, summoner);
+                spawnLeveledWorker(overworld, kingdom, "FARMER", clampedLevel);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1488,9 +1428,8 @@ public class KingdomNpcManager {
             }
             case "LUMBERJACK" -> {
                 if (!payLeveledUnitCost(player, kingdom, "Carpintaria", clampedLevel)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_CARPENTER_MASTER);
                 kingdom.lumberjacksCount++;
-                spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", clampedLevel, summoner);
+                spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", clampedLevel);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1504,9 +1443,8 @@ public class KingdomNpcManager {
                     return;
                 }
                 if (!payLeveledUnitCost(player, kingdom, "Igreja", clampedLevel)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_CLERIC_MASTER);
                 kingdom.clericsCount++;
-                spawnLeveledCleric(overworld, kingdom, clampedLevel, summoner);
+                spawnLeveledCleric(overworld, kingdom, clampedLevel);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1520,9 +1458,8 @@ public class KingdomNpcManager {
                     return;
                 }
                 if (!payLeveledUnitCost(player, kingdom, "Torre do Mago", clampedLevel)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_MAGE_MASTER);
                 kingdom.magesCount++;
-                spawnLeveledMage(overworld, kingdom, unitType, clampedLevel, summoner);
+                spawnLeveledMage(overworld, kingdom, unitType, clampedLevel);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1532,14 +1469,9 @@ public class KingdomNpcManager {
             }
             case "BUILDER" -> {
                 if (!payLeveledUnitCost(player, kingdom, "Carpintaria", clampedLevel)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_CARPENTER_MASTER);
                 Mob builder = getOrSpawnBuilder(overworld, kingdom);
                 if (builder != null) {
                     kingdom.buildersCount = 1;
-                    if (summoner != null && summoner.isAlive()) {
-                        BlockPos bPos = findSpawnAroundPos(levelOr(overworld), summoner.blockPosition(), 0);
-                        builder.teleportTo(bPos.getX() + 0.5, bPos.getY(), bPos.getZ() + 0.5);
-                    }
                     builder.setCustomName(Component.literal("§6§lConstrutor Real Nv." + clampedLevel));
                     builder.getPersistentData().putInt(TAG_LEVEL, clampedLevel);
                     equipUnitByLevel(builder, "MINER", clampedLevel);
@@ -1551,21 +1483,15 @@ public class KingdomNpcManager {
         }
     }
 
-    private static ServerLevel levelOr(ServerLevel level) {
-        return level;
-    }
-
     private static void spawnLeveledGuard(ServerLevel level, KingdomData.Kingdom kingdom, String unitType, int unitLevel, int index) {
-        spawnLeveledGuard(level, kingdom, unitType, unitLevel, index, findLiveMaster(level, kingdom, ROLE_GUARD_LEADER));
-    }
-
-    private static void spawnLeveledGuard(ServerLevel level, KingdomData.Kingdom kingdom, String unitType,
-                                          int unitLevel, int index, Mob summoner) {
         Mob guard = ModEntities.KINGDOM_GUARD.get().create(level, EntitySpawnReason.COMMAND);
         if (guard == null) return;
 
-        BlockPos spawnPos = findSpawnBesideSummoner(level, kingdom, summoner,
-                ROLE_GUARD_LEADER, kingdom.getBarracksPos(), index);
+        int offsetX = ((index % 4) - 2) * 2 + 1;
+        int offsetZ = 4 + (index / 4) * 2;
+        int gx = kingdom.centerX + offsetX;
+        int gz = kingdom.centerZ + offsetZ;
+        BlockPos spawnPos = findSafeCastleGroundPos(level, kingdom, gx, gz, index + 1);
         guard.setPos(spawnPos.getX() + 0.5, spawnPos.getY(), spawnPos.getZ() + 0.5);
         String label = ("ARCHER".equals(unitType) ? "§9Arqueiro" : "§9Guerreiro") + " Nv." + unitLevel;
         guard.setPersistenceRequired();
@@ -1585,34 +1511,28 @@ public class KingdomNpcManager {
     }
 
     private static void spawnLeveledWorker(ServerLevel level, KingdomData.Kingdom kingdom, String unitType, int unitLevel) {
-        String expectedRole = switch (unitType) {
-            case "MINER" -> ROLE_MINE_MASTER;
-            case "LUMBERJACK" -> ROLE_CARPENTER_MASTER;
-            default -> ROLE_FARM_MASTER;
-        };
-        spawnLeveledWorker(level, kingdom, unitType, unitLevel, findLiveMaster(level, kingdom, expectedRole));
-    }
-
-    private static void spawnLeveledWorker(ServerLevel level, KingdomData.Kingdom kingdom,
-                                           String unitType, int unitLevel, Mob summoner) {
         Mob worker = createMob(level, "villager");
         if (worker == null) return;
 
         boolean isMiner = "MINER".equals(unitType);
         boolean isLumberjack = "LUMBERJACK".equals(unitType);
 
-        BlockPos spawnPos;
         if (isMiner) {
-            spawnPos = findSpawnBesideSummoner(level, kingdom, summoner, ROLE_MINE_MASTER,
-                    findSafeMineInteriorPos(level, kingdom, kingdom.minersCount), kingdom.minersCount);
+            BlockPos insidePos = findSafeMineInteriorPos(level, kingdom, kingdom.minersCount);
+            worker.setPos(insidePos.getX() + 0.5, insidePos.getY(), insidePos.getZ() + 0.5);
         } else if (isLumberjack) {
-            spawnPos = findSpawnBesideSummoner(level, kingdom, summoner, ROLE_CARPENTER_MASTER,
-                    kingdom.getCarpenterPos(), kingdom.lumberjacksCount);
+            BlockPos carpFront = getCarpenterMasterPos(level, kingdom);
+            int cx = carpFront.getX() - 2;
+            int cz = carpFront.getZ();
+            int cy = findSafeStandingY(level, cx, kingdom.getCarpenterPos().getY(), cz);
+            worker.setPos(cx + 0.5, cy, cz + 0.5);
         } else {
-            spawnPos = findSpawnBesideSummoner(level, kingdom, summoner, ROLE_FARM_MASTER,
-                    kingdom.getFarmPos(), kingdom.farmersCount);
+            BlockPos farmFront = getFarmMasterPos(level, kingdom);
+            int fx = farmFront.getX() + 2;
+            int fz = farmFront.getZ();
+            int fy = findSafeStandingY(level, fx, kingdom.getFarmPos().getY(), fz);
+            worker.setPos(fx + 0.5, fy, fz + 0.5);
         }
-        worker.setPos(spawnPos.getX() + 0.5, spawnPos.getY(), spawnPos.getZ() + 0.5);
 
         String label = (isMiner ? "§7Mineiro" : (isLumberjack ? "§6Madeireiro" : "§2Fazendeiro")) + " Nv." + unitLevel;
         worker.setCustomName(Component.literal(label));
@@ -1631,13 +1551,9 @@ public class KingdomNpcManager {
     }
 
     private static void spawnLeveledCleric(ServerLevel level, KingdomData.Kingdom kingdom, int unitLevel) {
-        spawnLeveledCleric(level, kingdom, unitLevel, findLiveMaster(level, kingdom, ROLE_CLERIC_MASTER));
-    }
-
-    private static void spawnLeveledCleric(ServerLevel level, KingdomData.Kingdom kingdom, int unitLevel, Mob summoner) {
-        BlockPos spawnPos = findSpawnBesideSummoner(level, kingdom, summoner,
-                ROLE_CLERIC_MASTER, kingdom.getChurchPos(), kingdom.clericsCount);
-        spawnLeveledClericAt(level, kingdom, unitLevel, spawnPos);
+        BlockPos base = kingdom.getChurchPos();
+        int cy = findSafeStandingY(level, base.getX() + 1, base.getY(), base.getZ());
+        spawnLeveledClericAt(level, kingdom, unitLevel, new BlockPos(base.getX() + 1, cy, base.getZ()));
     }
 
     private static void spawnLeveledClericAt(ServerLevel level, KingdomData.Kingdom kingdom, int unitLevel, BlockPos pos) {
@@ -1675,11 +1591,6 @@ public class KingdomNpcManager {
     }
 
     private static void spawnLeveledMage(ServerLevel level, KingdomData.Kingdom kingdom, String unitType, int unitLevel) {
-        spawnLeveledMage(level, kingdom, unitType, unitLevel, findLiveMaster(level, kingdom, ROLE_MAGE_MASTER));
-    }
-
-    private static void spawnLeveledMage(ServerLevel level, KingdomData.Kingdom kingdom,
-                                         String unitType, int unitLevel, Mob summoner) {
         int lv = Math.max(1, Math.min(5, unitLevel));
         EntityType<?> entityType = switch (unitType) {
             case "MAGE_ICE" -> ModEntities.MAGE_ICE.get();
@@ -1690,9 +1601,9 @@ public class KingdomNpcManager {
         Mob mage = (Mob) entityType.create(level, EntitySpawnReason.COMMAND);
         if (mage == null) return;
 
-        BlockPos spawnPos = findSpawnBesideSummoner(level, kingdom, summoner,
-                ROLE_MAGE_MASTER, kingdom.getMageTowerPos(), kingdom.magesCount);
-        mage.setPos(spawnPos.getX() + 0.5, spawnPos.getY(), spawnPos.getZ() + 0.5);
+        BlockPos base = kingdom.getMageTowerPos();
+        int my = findSafeStandingY(level, base.getX() + 2, base.getY(), base.getZ());
+        mage.setPos(base.getX() + 2.5, my, base.getZ() + 0.5);
         mage.setPersistenceRequired();
 
         boolean isEarth = "MAGE_EARTH".equals(unitType);
@@ -1844,9 +1755,8 @@ public class KingdomNpcManager {
         switch (tipo.toLowerCase()) {
             case "guarda" -> {
                 if (!payLeveledUnitCost(player, kingdom, "Quartel", 1)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_GUARD_LEADER);
                 kingdom.guardsCount++;
-                spawnGuardUnit(overworld, kingdom, kingdom.guardsCount - 1, summoner);
+                spawnGuardUnit(overworld, kingdom, kingdom.guardsCount - 1);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1855,9 +1765,8 @@ public class KingdomNpcManager {
             }
             case "mineiro" -> {
                 if (!payLeveledUnitCost(player, kingdom, "Mina", 1)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_MINE_MASTER);
                 kingdom.minersCount++;
-                spawnLeveledWorker(overworld, kingdom, "MINER", 1, summoner);
+                spawnLeveledWorker(overworld, kingdom, "MINER", 1);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1866,9 +1775,8 @@ public class KingdomNpcManager {
             }
             case "fazendeiro" -> {
                 if (!payLeveledUnitCost(player, kingdom, "Plantacao", 1)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_FARM_MASTER);
                 kingdom.farmersCount++;
-                spawnLeveledWorker(overworld, kingdom, "FARMER", 1, summoner);
+                spawnLeveledWorker(overworld, kingdom, "FARMER", 1);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1877,9 +1785,8 @@ public class KingdomNpcManager {
             }
             case "madeireiro" -> {
                 if (!payLeveledUnitCost(player, kingdom, "Carpintaria", 1)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_CARPENTER_MASTER);
                 kingdom.lumberjacksCount++;
-                spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", 1, summoner);
+                spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", 1);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1892,9 +1799,8 @@ public class KingdomNpcManager {
                     return;
                 }
                 if (!payLeveledUnitCost(player, kingdom, "Igreja", 1)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_CLERIC_MASTER);
                 kingdom.clericsCount++;
-                spawnLeveledCleric(overworld, kingdom, 1, summoner);
+                spawnLeveledCleric(overworld, kingdom, 1);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1907,7 +1813,6 @@ public class KingdomNpcManager {
                     return;
                 }
                 if (!payLeveledUnitCost(player, kingdom, "Torre do Mago", 1)) return;
-                Mob summoner = resolveSummoner(overworld, kingdom, player, ROLE_MAGE_MASTER);
                 String unitType = switch (tipo.toLowerCase()) {
                     case "mago_gelo" -> "MAGE_ICE";
                     case "mago_eletrico" -> "MAGE_LIGHTNING";
@@ -1915,7 +1820,7 @@ public class KingdomNpcManager {
                     default -> "MAGE_FIRE";
                 };
                 kingdom.magesCount++;
-                spawnLeveledMage(overworld, kingdom, unitType, 1, summoner);
+                spawnLeveledMage(overworld, kingdom, unitType, 1);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(

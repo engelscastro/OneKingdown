@@ -2,11 +2,13 @@ package grouponekingdown.onekingdown.invasion;
 
 import grouponekingdown.onekingdown.Config;
 import grouponekingdown.onekingdown.kingdom.KingDialoguePose;
+import grouponekingdown.onekingdown.kingdom.HealthBarHelper;
 import grouponekingdown.onekingdown.kingdom.KingdomData;
 import grouponekingdown.onekingdown.kingdom.KingdomManager;
 import grouponekingdown.onekingdown.kingdom.KingdomNpcManager;
 import grouponekingdown.onekingdown.network.KingDialoguePayload;
 import grouponekingdown.onekingdown.network.KingdomAudioPayload;
+import grouponekingdown.onekingdown.structure.StructureHealthManager;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.nbt.CompoundTag;
@@ -17,6 +19,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.BossEvent;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
@@ -53,6 +57,7 @@ public final class InvasionManager {
     private static final String TAG_INV_HAS_TARGET = "onekingdown_inv_has_target";
     private static final String TAG_INV_LAST_X = "onekingdown_inv_last_x";
     private static final String TAG_INV_LAST_Z = "onekingdown_inv_last_z";
+    private static final String TAG_INV_LAST_DIST = "onekingdown_inv_last_dist";
     private static final String TAG_INV_STUCK_COUNT = "onekingdown_inv_stuck";
     private static final int FAST_BLOCK_FLAGS = Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE;
 
@@ -363,6 +368,7 @@ public final class InvasionManager {
                     data.putInt(TAG_INV_TARGET_Z, targetZ);
                     data.putDouble(TAG_INV_LAST_X, mob.getX());
                     data.putDouble(TAG_INV_LAST_Z, mob.getZ());
+                    data.putDouble(TAG_INV_LAST_DIST, Math.hypot(targetX - mob.getX(), targetZ - mob.getZ()));
                     data.putInt(TAG_INV_STUCK_COUNT, 0);
                     moveInvaderStepToward(level, mob, targetX, targetZ, 1.35);
                 }
@@ -409,6 +415,7 @@ public final class InvasionManager {
             }
 
             if (updateMarch && entity instanceof Mob mob) {
+                HealthBarHelper.updateEntityHealthBar(mob);
                 neededChunks.add(new ChunkPos(mob.getBlockX() >> 4, mob.getBlockZ() >> 4));
                 guideInvaderToAssignedKingdom(level, mob, neededChunks);
             }
@@ -454,12 +461,12 @@ public final class InvasionManager {
             for (LivingEntity candidate : level.getEntitiesOfClass(LivingEntity.class, aggroBox, LivingEntity::isAlive)) {
                 if (candidate == mob || aliveEnemies.contains(candidate.getUUID())) continue;
 
-                String role = candidate.getPersistentData().getString(KingdomNpcManager.TAG_ROLE).orElse("");
-                boolean isKingOrGuard = KingdomNpcManager.ROLE_KING.equals(role)
-                        || KingdomNpcManager.ROLE_GUARD_UNIT.equals(role);
+                String ownerTag = candidate.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse("");
+                boolean isKingdomMember = !ownerTag.isEmpty()
+                        && !candidate.getPersistentData().getBoolean(KingdomNpcManager.TAG_PROTECTED).orElse(false);
                 boolean isSurvivingPlayer = candidate instanceof ServerPlayer sp && !sp.isCreative() && !sp.isSpectator();
 
-                if (isKingOrGuard || isSurvivingPlayer) {
+                if (isKingdomMember || isSurvivingPlayer) {
                     double dSq = mob.distanceToSqr(candidate);
                     if (dSq < bestDistSq) {
                         bestDistSq = dSq;
@@ -468,44 +475,89 @@ public final class InvasionManager {
                 }
             }
 
-            if (bestTarget != null) {
+            // Verifica tambem a estrutura viva mais proxima do reino alvo
+            KingdomData.Kingdom targetKingdom = null;
+            for (KingdomData.Kingdom k : getTargetKingdoms()) {
+                if (k.centerX == targetX && k.centerZ == targetZ) {
+                    targetKingdom = k;
+                    break;
+                }
+            }
+            KingdomData.OccupiedArea nearestStruct = (targetKingdom != null)
+                    ? StructureHealthManager.findNearestAliveStructure(targetKingdom, mob.blockPosition())
+                    : null;
+            double structDistSq = (nearestStruct != null)
+                    ? StructureHealthManager.distanceSqToArea(nearestStruct, mob.getX(), mob.getZ())
+                    : Double.MAX_VALUE;
+
+            // Se houver um alvo vivo muito proximo (<= 10 blocos) ou mais perto que a estrutura, ataca o alvo vivo
+            if (bestTarget != null && (bestDistSq <= 10.0 * 10.0 || bestDistSq <= structDistSq)) {
                 mob.setTarget(bestTarget);
                 mob.getNavigation().moveTo(bestTarget, 1.30);
                 return;
             }
+
+            // Caso contrario, avanca e ataca a estrutura mais proxima
+            if (targetKingdom != null && nearestStruct != null) {
+                if (structDistSq <= 4.5 * 4.5) {
+                    mob.getNavigation().stop();
+                    data.putInt(TAG_INV_STUCK_COUNT, 0);
+                    BlockPos edge = StructureHealthManager.getClosestEdgePoint(nearestStruct, mob.getX(), mob.getZ());
+                    mob.getLookControl().setLookAt(edge.getX() + 0.5, edge.getY() + 1.0, edge.getZ() + 0.5);
+                    mob.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT);
+                    StructureHealthManager.damageStructure(level, targetKingdom, nearestStruct, 10, mob);
+                } else {
+                    BlockPos edge = StructureHealthManager.getClosestEdgePoint(nearestStruct, mob.getX(), mob.getZ());
+                    double distToEdge = Math.hypot(edge.getX() - mob.getX(), edge.getZ() - mob.getZ());
+                    handleProgressAndUnstuck(level, mob, data, edge.getX(), edge.getZ(), distToEdge, 5.0);
+                    moveInvaderStepToward(level, mob, edge.getX(), edge.getZ(), 1.30);
+                }
+                return;
+            }
         }
 
-        double lastX = data.getDouble(TAG_INV_LAST_X).orElse(mob.getX());
-        double lastZ = data.getDouble(TAG_INV_LAST_Z).orElse(mob.getZ());
+        handleProgressAndUnstuck(level, mob, data, targetX, targetZ, distToKingdom, 12.0);
+
+        if (distToKingdom > 3.5) {
+            int[] step = moveInvaderStepToward(level, mob, targetX, targetZ, 1.35);
+            neededChunks.add(new ChunkPos(step[0] >> 4, step[1] >> 4));
+        }
+    }
+
+    private static void handleProgressAndUnstuck(ServerLevel level, Mob mob, CompoundTag data,
+                                                 int goalX, int goalZ, double currentDist, double minUnstuckDist) {
+        double lastDist = data.getDouble(TAG_INV_LAST_DIST).orElse(currentDist);
         int stuckCount = data.getInt(TAG_INV_STUCK_COUNT).orElse(0);
 
-        if (Math.hypot(mob.getX() - lastX, mob.getZ() - lastZ) < 1.2) {
-            stuckCount++;
+        // Verifica se realmente se aproximou do destino (pega mobs andando de lado em rios/penhascos)
+        if (lastDist - currentDist < 0.8) {
+            stuckCount += mob.isInWater() ? 2 : 1;
         } else {
             stuckCount = 0;
         }
-        data.putDouble(TAG_INV_LAST_X, mob.getX());
-        data.putDouble(TAG_INV_LAST_Z, mob.getZ());
 
-        if (stuckCount >= 4 && distToKingdom > 16.0) {
-            double dx = targetX - mob.getX();
-            double dz = targetZ - mob.getZ();
-            double ratio = 12.0 / distToKingdom;
+        data.putDouble(TAG_INV_LAST_DIST, currentDist);
+
+        if (stuckCount >= 3 && currentDist > minUnstuckDist) {
+            double dx = goalX - mob.getX();
+            double dz = goalZ - mob.getZ();
+            double jumpDist = Math.min(16.0, Math.max(6.0, currentDist - 3.0));
+            double ratio = jumpDist / Math.max(0.001, currentDist);
+
             int advanceX = (int) Math.round(mob.getX() + dx * ratio);
             int advanceZ = (int) Math.round(mob.getZ() + dz * ratio);
             ensureChunkForced(level, advanceX >> 4, advanceZ >> 4);
             level.getChunk(advanceX >> 4, advanceZ >> 4);
             int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, advanceX, advanceZ);
             int advanceY = KingdomNpcManager.findSafeStandingY(level, advanceX, surfaceY - 2, advanceZ);
+
+            mob.getNavigation().stop();
             mob.teleportTo(advanceX + 0.5, advanceY, advanceZ + 0.5);
+            data.putDouble(TAG_INV_LAST_DIST, Math.hypot(goalX - advanceX, goalZ - advanceZ));
             stuckCount = 0;
         }
-        data.putInt(TAG_INV_STUCK_COUNT, stuckCount);
 
-        if (distToKingdom > 3.5) {
-            int[] step = moveInvaderStepToward(level, mob, targetX, targetZ, 1.35);
-            neededChunks.add(new ChunkPos(step[0] >> 4, step[1] >> 4));
-        }
+        data.putInt(TAG_INV_STUCK_COUNT, stuckCount);
     }
 
     private static int[] moveInvaderStepToward(ServerLevel level, Mob mob, int targetX, int targetZ, double speed) {
@@ -515,8 +567,8 @@ public final class InvasionManager {
 
         int nextX;
         int nextZ;
-        if (dist > 20.0) {
-            double ratio = 20.0 / dist;
+        if (dist > 14.0) {
+            double ratio = 14.0 / dist;
             nextX = (int) Math.round(mob.getX() + dx * ratio);
             nextZ = (int) Math.round(mob.getZ() + dz * ratio);
         } else {
@@ -605,7 +657,7 @@ public final class InvasionManager {
         KingdomManager km = KingdomManager.get();
         for (ServerPlayer player : level.players()) {
             player.sendSystemMessage(Component.literal(message));
-            boolean inKingdom = km != null && km.findKingdomAt(player.blockPosition()).isPresent();
+            boolean inKingdom = km != null && km.findKingdomNear(player.blockPosition(), 16).isPresent();
             String nextMode = inKingdom ? "CITY" : "NONE";
             if (victorious) {
                 PacketDistributor.sendToPlayer(player, KingDialoguePayload.of(

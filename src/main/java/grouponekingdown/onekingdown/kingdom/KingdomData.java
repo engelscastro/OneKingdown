@@ -19,20 +19,43 @@ public class KingdomData {
         public int maxX;
         public int minZ;
         public int maxZ;
+        public int baseY = 63;
+        public int hp = 250;
+        public int maxHp = 250;
+        public boolean destroyed = false;
+        public boolean coreStructure = false;
 
         public OccupiedArea() {}
 
         public OccupiedArea(String name, int minX, int maxX, int minZ, int maxZ) {
+            this(name, minX, maxX, minZ, maxZ, 63, 250, false);
+        }
+
+        public OccupiedArea(String name, int minX, int maxX, int minZ, int maxZ,
+                            int baseY, int maxHp, boolean coreStructure) {
             this.name = name;
             this.minX = minX;
             this.maxX = maxX;
             this.minZ = minZ;
             this.maxZ = maxZ;
+            this.baseY = baseY;
+            this.maxHp = Math.max(1, maxHp);
+            this.hp = this.maxHp;
+            this.destroyed = false;
+            this.coreStructure = coreStructure;
         }
 
         public boolean intersects(int otherMinX, int otherMaxX, int otherMinZ, int otherMaxZ) {
             return this.minX <= otherMaxX && this.maxX >= otherMinX
                     && this.minZ <= otherMaxZ && this.maxZ >= otherMinZ;
+        }
+
+        public int getCenterX() {
+            return (minX + maxX) / 2;
+        }
+
+        public int getCenterZ() {
+            return (minZ + maxZ) / 2;
         }
     }
 
@@ -121,13 +144,13 @@ public class KingdomData {
         public int bonusCitizens = 0; // +5 por cada house_nv1.nbt construida
         public int extraMastersCount = 0;
 
-        // Posicao da Igreja (igreja_nv1/2.nbt) quando construida pelo General
+        // Posicao da Igreja (igreja_nv2.nbt) quando construida pelo General
         public boolean hasChurch = false;
         public int churchX = 0;
         public int churchY = 0;
         public int churchZ = 0;
 
-        // Posicao da Torre do Mago (torre_mago.nbt) quando construida pelo General
+        // Posicao da Torre do Mago (torre_mago_nv3.nbt) quando construida pelo General
         public boolean hasMageTower = false;
         public int mageTowerX = 0;
         public int mageTowerY = 0;
@@ -135,6 +158,9 @@ public class KingdomData {
 
         // Areas ocupadas por construcoes erguidas pelo General
         public List<OccupiedArea> builtStructures = new ArrayList<>();
+
+        // Vida das 5 estruturas principais do reino (Castelo, Quartel, Mina, Fazenda, Carpintaria)
+        public List<OccupiedArea> coreStructures = new ArrayList<>();
 
         public Kingdom() {}
 
@@ -161,16 +187,11 @@ public class KingdomData {
             this.lumberjacksCount = 1;
             this.buildersCount = 1;
             this.clericsCount = 0;
-            this.magesCount = 0;
             this.bonusCitizens = 0;
             this.hasChurch = false;
             this.churchX = 0;
             this.churchY = 0;
             this.churchZ = 0;
-            this.hasMageTower = false;
-            this.mageTowerX = 0;
-            this.mageTowerY = 0;
-            this.mageTowerZ = 0;
             this.builtStructures = new ArrayList<>();
         }
 
@@ -206,6 +227,7 @@ public class KingdomData {
             return new BlockPos(centerX, centerY, centerZ);
         }
 
+        // Posicoes das construcoes secundarias dentro do territorio do reino
         public BlockPos getBarracksPos() {
             int offset = Math.max(22, (sideSize / 2) - 22);
             return new BlockPos(centerX + offset, centerY, centerZ);
@@ -255,12 +277,14 @@ public class KingdomData {
         }
 
         public boolean isAreaOccupied(int minX, int maxX, int minZ, int maxZ) {
+            // 1. Checa contra as 5 construcoes base do reino
             if (intersectsBox(getCenterPos(), 16, minX, maxX, minZ, maxZ)) return true;
             if (intersectsBox(getBarracksPos(), 10, minX, maxX, minZ, maxZ)) return true;
             if (intersectsBox(getMinePos(), 10, minX, maxX, minZ, maxZ)) return true;
             if (intersectsBox(getFarmPos(), 13, minX, maxX, minZ, maxZ)) return true;
             if (intersectsBox(getCarpenterPos(), 10, minX, maxX, minZ, maxZ)) return true;
 
+            // 2. Checa contra construcoes ja colocadas pelo General
             if (builtStructures != null) {
                 for (OccupiedArea area : builtStructures) {
                     if (area.intersects(minX, maxX, minZ, maxZ)) {
@@ -275,7 +299,18 @@ public class KingdomData {
             if (builtStructures == null) {
                 builtStructures = new ArrayList<>();
             }
-            builtStructures.add(new OccupiedArea(name, minX, maxX, minZ, maxZ));
+            int maxHp = computeDefaultStructureHp(name, currentTier);
+            builtStructures.add(new OccupiedArea(name, minX, maxX, minZ, maxZ, centerY, maxHp, false));
+        }
+
+        public static int computeDefaultStructureHp(String name, int tier) {
+            if (name == null) return 220;
+            String n = name.toLowerCase();
+            if (n.contains("castelo") || n.contains("castle")) return 400 + (Math.max(1, tier) * 200);
+            if (n.contains("quartel") || n.contains("barracks") || n.contains("igreja")
+                    || n.contains("torre") || n.contains("mago")) return 300;
+            if (n.contains("casa") || n.contains("house")) return 150;
+            return 220;
         }
 
         private static boolean intersectsBox(BlockPos center, int radius, int minX, int maxX, int minZ, int maxZ) {
@@ -286,11 +321,13 @@ public class KingdomData {
             return bMinX <= maxX && bMaxX >= minX && bMinZ <= maxZ && bMaxZ >= minZ;
         }
 
+        // Limite global de cidadaos (Guardas + Mineiros + Fazendeiros + Madeireiros + Clerigos)
         public int getTotalCitizens() {
             return guardsCount + minersCount + farmersCount + lumberjacksCount + clericsCount + magesCount + extraMastersCount;
         }
 
         public int getMaxCitizens() {
+            // Base por Era: Era 1=15, Era 2=20, Era 3=25, Era 4=30, Era 5=35 (+5 por cada house_nv1, +2 se Tempus)
             int deityBonus = (getDeity() == KingdomDeity.TEMPUS) ? 2 : 0;
             return 10 + (currentTier * 5) + bonusCitizens + deityBonus;
         }
@@ -299,6 +336,7 @@ public class KingdomData {
             return getTotalCitizens() < getMaxCitizens();
         }
 
+        // Mantidos por compatibilidade caso alguma tela/comando ainda consulte
         public int getMaxGuards() {
             return getMaxCitizens();
         }

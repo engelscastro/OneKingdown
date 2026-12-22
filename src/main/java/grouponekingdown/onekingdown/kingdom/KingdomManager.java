@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.mojang.logging.LogUtils;
 import grouponekingdown.onekingdown.Config;
 import grouponekingdown.onekingdown.invasion.InvasionManager;
+import grouponekingdown.onekingdown.structure.StructureHealthManager;
 import grouponekingdown.onekingdown.network.KingDialoguePayload;
 import grouponekingdown.onekingdown.network.KingdomAudioPayload;
 import grouponekingdown.onekingdown.network.OpenRoomSetupPayload;
@@ -87,6 +88,9 @@ public class KingdomManager {
     private KingdomData.WorldState state;
     private int productionTickCounter = 0;
     private int hudTickCounter = 0;
+    private static final int NPC_PROGRESS_INTERVAL_SECONDS = 30;
+    private static final int NPC_XP_PER_CYCLE = 30;
+    private int npcProgressSeconds = 0;
 
     private final Queue<PendingKingdomBuild> kingdomBuildQueue = new ArrayDeque<>();
     private final Set<UUID> playersInLobby = new HashSet<>();
@@ -519,6 +523,7 @@ public class KingdomManager {
 
     private static int getFastCornersPenalty(ServerLevel level, ChunkGenerator generator, RandomState randomState, int x, int z) {
         int penalty = 0;
+        int centerY = generator.getBaseHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, level, randomState);
         int half = Math.max(12, Config.kingdomSideSize / 2);
         int[][] corners = {
                 {x - half, z - half},
@@ -531,8 +536,14 @@ public class KingdomManager {
             int oceanFloorY = generator.getBaseHeight(c[0], c[1], Heightmap.Types.OCEAN_FLOOR_WG, level, randomState);
             if (isFastWaterOrOcean(level, c[0], c[1], surfaceY, oceanFloorY)) {
                 penalty += 2500;
-            } else if (surfaceY > MAX_CORNER_Y) {
-                penalty += (surfaceY - MAX_CORNER_Y) * 10;
+            } else {
+                int diff = Math.abs(surfaceY - centerY);
+                if (diff > 6) {
+                    penalty += (diff - 6) * 40;
+                }
+                if (surfaceY > MAX_CORNER_Y) {
+                    penalty += (surfaceY - MAX_CORNER_Y) * 15;
+                }
             }
         }
         return penalty;
@@ -610,8 +621,8 @@ public class KingdomManager {
                 targetRoom.circleBaseAngle
         );
         int centerX = pos[0];
-        int surfaceY = SEA_LEVEL_Y;
         int centerZ = pos[1];
+        int surfaceY = computeBestKingdomSurfaceY(overworld, centerX, centerZ, Config.kingdomSideSize);
 
         overworld.getChunk(centerX >> 4, centerZ >> 4);
         KingdomTheme detectedTheme = detectThemeFromBiome(overworld, centerX, surfaceY, centerZ);
@@ -644,6 +655,25 @@ public class KingdomManager {
         saveToDisk();
 
         return kingdom;
+    }
+
+    private static int computeBestKingdomSurfaceY(ServerLevel level, int centerX, int centerZ, int sideSize) {
+        ChunkGenerator generator = level.getChunkSource().getGenerator();
+        RandomState randomState = level.getChunkSource().randomState();
+        int q = Math.max(12, sideSize / 4);
+        int[][] samples = {
+                {centerX, centerZ},
+                {centerX - q, centerZ},
+                {centerX + q, centerZ},
+                {centerX, centerZ - q},
+                {centerX, centerZ + q}
+        };
+        int sum = 0;
+        for (int[] s : samples) {
+            int y = generator.getBaseHeight(s[0], s[1], Heightmap.Types.WORLD_SURFACE_WG, level, randomState);
+            sum += Math.max(SEA_LEVEL_Y, y);
+        }
+        return Math.max(SEA_LEVEL_Y, Math.round((float) sum / samples.length));
     }
 
     private int findNextFreePlayerSlot(KingdomData.Room room) {
@@ -852,6 +882,9 @@ public class KingdomManager {
     }
 
     public void onServerTick(MinecraftServer server) {
+        ServerLevel overworld = server.overworld();
+        HealthBarHelper.tickSmoothBarPositions(overworld);
+
         productionTickCounter++;
         hudTickCounter++;
 
@@ -867,8 +900,6 @@ public class KingdomManager {
         }
 
         if (!runProduction && !runHudUpdate) return;
-
-        ServerLevel overworld = server.overworld();
 
         if (runHudUpdate) {
             KingdomData.Room primaryRoom = getOrCreatePrimaryRoom();
@@ -956,8 +987,36 @@ public class KingdomManager {
         }
 
         if (!lobbyStarting) {
+            boolean runNpcProgress = false;
+            if (runHudUpdate) {
+                npcProgressSeconds++;
+                if (npcProgressSeconds >= NPC_PROGRESS_INTERVAL_SECONDS) {
+                    npcProgressSeconds = 0;
+                    runNpcProgress = true;
+                }
+            }
+
             for (KingdomData.Room room : state.rooms) {
                 for (KingdomData.Kingdom kingdom : room.kingdoms) {
+                    if (isNpcKingdom(room, kingdom)) {
+                        if (runProduction) {
+                            KingdomNpcManager.produceKingdomResources(overworld, kingdom);
+                        }
+                        if (runHudUpdate) {
+                            StructureHealthManager.syncStructureHealthBars(overworld, kingdom);
+                            HealthBarHelper.tickKingdomHealthBars(overworld, kingdom);
+                        }
+                        if (runNpcProgress) {
+                            tickNpcKingdomProgression(overworld, server, kingdom);
+                        }
+                        if (runHudUpdate) {
+                            StructureHealthManager.tickBuilderRepair(overworld, kingdom);
+                            StructureHealthManager.syncStructureHealthBars(overworld, kingdom);
+                            HealthBarHelper.tickKingdomHealthBars(overworld, kingdom);
+                        }
+                        continue;
+                    }
+
                     ServerPlayer owner = server.getPlayerList().getPlayer(UUID.fromString(kingdom.ownerUuid));
                     if (owner != null && !playersInLobby.contains(owner.getUUID())) {
                         if (runProduction) {
@@ -979,12 +1038,50 @@ public class KingdomManager {
                             }
                             KingdomNpcManager.tickTroopOrders(overworld, kingdom, owner);
                             DeityPowerManager.tickKingdomDeity(overworld, kingdom, owner);
+                            StructureHealthManager.tickBuilderRepair(overworld, kingdom);
+                            StructureHealthManager.syncStructureHealthBars(overworld, kingdom);
+                            HealthBarHelper.tickKingdomHealthBars(overworld, kingdom);
                             syncPlayerAudioMode(owner);
                         }
                     }
                 }
             }
+
+            if (runHudUpdate) {
+                NpcKingdomWarManager.tick(overworld, server, state.rooms);
+            }
         }
+    }
+
+    private static boolean isNpcKingdom(KingdomData.Room room, KingdomData.Kingdom kingdom) {
+        return room.isSlotNpc(kingdom.slotIndex)
+                || (kingdom.ownerName != null && kingdom.ownerName.startsWith("Reino NPC"));
+    }
+
+    private void tickNpcKingdomProgression(ServerLevel overworld, MinecraftServer server, KingdomData.Kingdom kingdom) {
+        boolean upgraded = kingdom.addXp(NPC_XP_PER_CYCLE, Config.xpPerLevel);
+
+        int targetGuards = 2 + (kingdom.currentTier * 2);
+        boolean recruited = false;
+        if (kingdom.guardsCount < targetGuards && kingdom.getTotalCitizens() < kingdom.getMaxCitizens()) {
+            kingdom.guardsCount++;
+            recruited = true;
+        }
+
+        if (upgraded) {
+            CastleStructureBuilder.buildOrUpgradeCastle(overworld, kingdom);
+            KingdomNpcManager.syncKingdomNpcs(overworld, kingdom);
+
+            String msg = "§6[OneKingdown] §e" + kingdom.ownerName
+                    + " §favançou para a §6§lEra " + kingdom.currentTier + "§f!";
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                player.sendSystemMessage(Component.literal(msg));
+            }
+        } else if (recruited) {
+            KingdomNpcManager.syncKingdomNpcs(overworld, kingdom);
+        }
+
+        saveToDisk();
     }
 
     public void sendHudSnapshot(ServerLevel overworld, ServerPlayer player, KingdomData.Kingdom kingdom) {
@@ -1042,6 +1139,25 @@ public class KingdomManager {
         int animals = overworld.getEntitiesOfClass(Animal.class, territoryBox).size();
         int monsters = overworld.getEntitiesOfClass(Monster.class, territoryBox).size();
 
+        List<KingdomHudPayload.RankingEntry> rankings = new ArrayList<>();
+        for (KingdomData.Kingdom k : getKingdomsInRoom(kingdom.roomId)) {
+            int score = computeKingdomScore(k);
+            boolean isSelf = k.ownerUuid.equals(player.getUUID().toString());
+            rankings.add(new KingdomHudPayload.RankingEntry(
+                    k.ownerName != null ? k.ownerName : "Reino",
+                    k.currentTier,
+                    k.level,
+                    score,
+                    isSelf
+            ));
+        }
+        rankings.sort((a, b) -> {
+            int cmp = Integer.compare(b.score(), a.score());
+            if (cmp != 0) return cmp;
+            cmp = Integer.compare(b.tier(), a.tier());
+            return cmp != 0 ? cmp : Integer.compare(b.level(), a.level());
+        });
+
         KingdomHudPayload payload = new KingdomHudPayload(
                 ores,
                 wood,
@@ -1057,10 +1173,18 @@ public class KingdomManager {
                 kingdom.currentTier,
                 kingdom.getTotalCitizens(),
                 kingdom.getMaxCitizens(),
-                kingdom.deityOrdinal
+                kingdom.deityOrdinal,
+                rankings
         );
 
         PacketDistributor.sendToPlayer(player, payload);
+    }
+
+    private static int computeKingdomScore(KingdomData.Kingdom k) {
+        return (k.currentTier * 500)
+                + (k.level * 100)
+                + (k.getTotalCitizens() * 15)
+                + (k.guardsCount * 25);
     }
 
     private static boolean isOreOrMetal(Item item, String path) {
