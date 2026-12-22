@@ -163,16 +163,6 @@ public record PlaceStructurePayload(
             if (started) {
                 if (!structure.perimeterWall) {
                     kingdom.registerOccupiedArea(structure.displayName, areaMinX, areaMaxX, areaMinZ, areaMaxZ);
-
-                    if ("house_nv1".equalsIgnoreCase(structure.nbtName)
-                            || "house_nv1.nbt".equalsIgnoreCase(structure.nbtName)) {
-                        kingdom.bonusCitizens += 5;
-                        player.sendSystemMessage(Component.literal(
-                                "§a[Reino] Casa construida! Limite de cidadaos aumentado em §e+5 §a("
-                                        + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens() + ")."
-                        ));
-                    }
-
                     manager.saveToDisk();
                     manager.sendHudSnapshot(overworld, player, kingdom);
                 }

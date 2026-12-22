@@ -155,6 +155,37 @@ public final class StructureHealthManager {
         return new BlockPos(cx, area.baseY + 1, cz);
     }
 
+    public static BlockPos getClosestSolidBlock(ServerLevel level, KingdomData.OccupiedArea area, double x, double z) {
+        int baseY = area.baseY;
+        BlockPos.MutableBlockPos mPos = new BlockPos.MutableBlockPos();
+        BlockPos bestPos = null;
+        double bestDistSq = Double.MAX_VALUE;
+
+        for (int bx = area.minX; bx <= area.maxX; bx++) {
+            for (int bz = area.minZ; bz <= area.maxZ; bz++) {
+                if (!level.hasChunk(bx >> 4, bz >> 4)) continue;
+
+                double dx = (bx + 0.5) - x;
+                double dz = (bz + 0.5) - z;
+                double dSq = dx * dx + dz * dz;
+                if (dSq >= bestDistSq) continue;
+
+                for (int dy = 1; dy <= 3; dy++) {
+                    mPos.set(bx, baseY + dy, bz);
+                    BlockState st = level.getBlockState(mPos);
+                    if (!st.isAir() && st.getFluidState().isEmpty() && !st.canBeReplaced()
+                            && !st.getCollisionShape(level, mPos).isEmpty()) {
+                        bestDistSq = dSq;
+                        bestPos = mPos.immutable();
+                        break;
+                    }
+                }
+            }
+        }
+
+        return bestPos != null ? bestPos : getClosestEdgePoint(area, x, z);
+    }
+
     public static void damageStructure(ServerLevel level, KingdomData.Kingdom kingdom,
                                        KingdomData.OccupiedArea area, int damage, Mob attacker) {
         if (area == null || area.destroyed || area.hp <= 0 || damage <= 0) return;
@@ -163,7 +194,7 @@ public final class StructureHealthManager {
         area.hp = Math.max(0, area.hp - damage);
 
         BlockPos hitPos = attacker != null
-                ? getClosestEdgePoint(area, attacker.getX(), attacker.getZ())
+                ? getClosestSolidBlock(level, area, attacker.getX(), attacker.getZ())
                 : new BlockPos(area.getCenterX(), area.baseY + 2, area.getCenterZ());
 
         level.playSound(null, hitPos, SoundEvents.ZOMBIE_ATTACK_WOODEN_DOOR, SoundSource.BLOCKS, 0.85f, 0.85f);
@@ -252,6 +283,10 @@ public final class StructureHealthManager {
                     area.name + " caiu em combate! Apenas o piso restou.",
                     100
             ));
+            KingdomManager km = KingdomManager.get();
+            if (km != null) {
+                km.sendHudSnapshot(level, owner, kingdom, false);
+            }
         }
     }
 
@@ -321,7 +356,6 @@ public final class StructureHealthManager {
         }
     }
 
-
     private static String getStructureBarKey(KingdomData.OccupiedArea area) {
         return (area.name != null ? area.name : "Estrutura") + "_" + area.minX + "_" + area.minZ;
     }
@@ -372,7 +406,6 @@ public final class StructureHealthManager {
             upsertStructureMarker(level, kingdom, existingBars, hpKey, x, y + 0.35, z, hpLabel);
         }
 
-        // Remove marcadores de estruturas destruidas ou antigos (linha unica)
         for (java.util.Map.Entry<String, Entity> entry : existingBars.entrySet()) {
             if (!activeKeys.contains(entry.getKey())) {
                 entry.getValue().discard();
@@ -408,7 +441,6 @@ public final class StructureHealthManager {
             bar.setCustomNameVisible(true);
         }
     }
-
 
     private static ServerPlayer resolveOwner(ServerLevel level, KingdomData.Kingdom kingdom) {
         try {

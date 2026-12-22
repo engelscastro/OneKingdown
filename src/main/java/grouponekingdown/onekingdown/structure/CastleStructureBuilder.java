@@ -1325,56 +1325,12 @@ public class CastleStructureBuilder {
         }
     }
 
-    public static void buildDirtRoadBetween(ServerLevel level, KingdomData.Kingdom from, KingdomData.Kingdom to) {
-        int x0 = from.centerX;
-        int z0 = from.centerZ;
-        int x1 = to.centerX;
-        int z1 = to.centerZ;
-
-        int dx = x1 - x0;
-        int dz = z1 - z0;
-        int steps = Math.max(Math.abs(dx), Math.abs(dz));
-        if (steps <= 0) return;
-
-        int halfWidth = 2;
-        boolean horizontal = Math.abs(dx) >= Math.abs(dz);
-        BlockState mudBlock = Blocks.MUD.defaultBlockState();
-        BlockState mudBase = Blocks.PACKED_MUD.defaultBlockState();
-
-        for (int i = 0; i <= steps; i++) {
-            int cx = x0 + Math.round((float) dx * i / steps);
-            int cz = z0 + Math.round((float) dz * i / steps);
-
-            BlockPos check = new BlockPos(cx, from.centerY, cz);
-            if (from.contains(check) || to.contains(check)) {
-                continue;
-            }
-
-            level.getChunk(cx >> 4, cz >> 4);
-
-            for (int w = -halfWidth; w <= halfWidth; w++) {
-                int rx = horizontal ? cx : cx + w;
-                int rz = horizontal ? cz + w : cz;
-
-                int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, rx, rz);
-                BlockPos roadPos = new BlockPos(rx, surfaceY - 1, rz);
-
-                if (!level.getFluidState(roadPos).isEmpty() || level.getBlockState(roadPos.below()).isAir()) {
-                    level.setBlock(roadPos.below(), mudBase, FAST_BLOCK_FLAGS);
-                }
-                level.setBlock(roadPos, mudBlock, FAST_BLOCK_FLAGS);
-
-                for (int clearY = 1; clearY <= 4; clearY++) {
-                    BlockPos above = roadPos.above(clearY);
-                    if (!level.getBlockState(above).isAir()) {
-                        level.setBlock(above, Blocks.AIR.defaultBlockState(), FAST_BLOCK_FLAGS);
-                    }
-                }
-            }
-        }
+    public static void buildDirtRoadToCenter(ServerLevel level, KingdomData.Kingdom from, int targetX, int targetZ) {
+        buildSmoothRoad(level, from, null, targetX, targetZ, true);
     }
 
-    public static void buildDirtRoadToCenter(ServerLevel level, KingdomData.Kingdom from, int targetX, int targetZ) {
+    private static void buildSmoothRoad(ServerLevel level, KingdomData.Kingdom from, KingdomData.Kingdom to,
+                                        int targetX, int targetZ, boolean stopNearCenter) {
         int x0 = from.centerX;
         int z0 = from.centerZ;
 
@@ -1383,41 +1339,92 @@ public class CastleStructureBuilder {
         int steps = Math.max(Math.abs(dx), Math.abs(dz));
         if (steps <= 0) return;
 
-        int halfWidth = 2;
-        boolean horizontal = Math.abs(dx) >= Math.abs(dz);
-        BlockState mudBlock = Blocks.MUD.defaultBlockState();
-        BlockState mudBase = Blocks.PACKED_MUD.defaultBlockState();
+        final int halfWidth = 2;
+        final int seaLevel = 63;
+        final boolean horizontal = Math.abs(dx) >= Math.abs(dz);
+
+        BlockState roadTop = Blocks.MUD.defaultBlockState();
+        BlockState roadBase = Blocks.PACKED_MUD.defaultBlockState();
+        BlockState pillarBlock = Blocks.COBBLESTONE.defaultBlockState();
+        BlockState air = Blocks.AIR.defaultBlockState();
+
+        int currentY = Math.max(seaLevel, from.centerY);
+        int stepsSinceSlope = 0;
+
+        BlockPos.MutableBlockPos mPos = new BlockPos.MutableBlockPos();
 
         for (int i = 0; i <= steps; i++) {
             int cx = x0 + Math.round((float) dx * i / steps);
             int cz = z0 + Math.round((float) dz * i / steps);
 
-            if (from.contains(new BlockPos(cx, from.centerY, cz))) {
+            BlockPos check = new BlockPos(cx, from.centerY, cz);
+            if (from.contains(check) || (to != null && to.contains(check))) {
+                currentY = Math.max(seaLevel, from.centerY);
+                stepsSinceSlope = 0;
                 continue;
             }
 
-            if (Math.abs(cx - targetX) <= 16 && Math.abs(cz - targetZ) <= 16) {
+            if (stopNearCenter && Math.abs(cx - targetX) <= 16 && Math.abs(cz - targetZ) <= 16) {
                 continue;
             }
 
             level.getChunk(cx >> 4, cz >> 4);
 
+            // Altura alvo do terreno no eixo central, mantendo sempre acima do nivel da agua
+            int rawTerrainY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx, cz) - 1;
+            int desiredY = Math.max(seaLevel, rawTerrainY);
+
+            // Se houver reino destino e estivermos perto, converge suavemente para a altura dele
+            if (to != null && (steps - i) <= 24) {
+                desiredY = Math.max(seaLevel, to.centerY);
+            }
+
+            // Limita a inclinacao a no maximo 1 bloco a cada 2 passos
+            stepsSinceSlope++;
+            if (stepsSinceSlope >= 2) {
+                if (desiredY > currentY) {
+                    currentY++;
+                    stepsSinceSlope = 0;
+                } else if (desiredY < currentY) {
+                    currentY--;
+                    stepsSinceSlope = 0;
+                }
+            }
+
+            boolean placePillarRow = (i % 5 == 0);
+
             for (int w = -halfWidth; w <= halfWidth; w++) {
                 int rx = horizontal ? cx : cx + w;
                 int rz = horizontal ? cz + w : cz;
 
-                int surfaceY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, rx, rz);
-                BlockPos roadPos = new BlockPos(rx, surfaceY - 1, rz);
+                level.getChunk(rx >> 4, rz >> 4);
 
-                if (!level.getFluidState(roadPos).isEmpty() || level.getBlockState(roadPos.below()).isAir()) {
-                    level.setBlock(roadPos.below(), mudBase, FAST_BLOCK_FLAGS);
+                // 1. Piso nivelado da estrada
+                mPos.set(rx, currentY, rz);
+                level.setBlock(mPos, roadTop, FAST_BLOCK_FLAGS);
+
+                // 2. Base solida logo abaixo do piso (evita buracos)
+                mPos.set(rx, currentY - 1, rz);
+                level.setBlock(mPos, roadBase, FAST_BLOCK_FLAGS);
+
+                // 3. Pilares nas bordas a cada 5 passos quando estiver sobre ar ou agua (ponte)
+                if (placePillarRow && (w == -halfWidth || w == halfWidth)) {
+                    for (int py = currentY - 2; py >= Math.max(level.getMinY() + 2, currentY - 24); py--) {
+                        mPos.set(rx, py, rz);
+                        BlockState existing = level.getBlockState(mPos);
+                        boolean emptyOrFluid = existing.isAir() || !existing.getFluidState().isEmpty() || existing.canBeReplaced();
+                        if (!emptyOrFluid) {
+                            break;
+                        }
+                        level.setBlock(mPos, pillarBlock, FAST_BLOCK_FLAGS);
+                    }
                 }
-                level.setBlock(roadPos, mudBlock, FAST_BLOCK_FLAGS);
 
+                // 4. Corte limpo acima da estrada (4 blocos de altura livre em morros e florestas)
                 for (int clearY = 1; clearY <= 4; clearY++) {
-                    BlockPos above = roadPos.above(clearY);
-                    if (!level.getBlockState(above).isAir()) {
-                        level.setBlock(above, Blocks.AIR.defaultBlockState(), FAST_BLOCK_FLAGS);
+                    mPos.set(rx, currentY + clearY, rz);
+                    if (!level.getBlockState(mPos).isAir()) {
+                        level.setBlock(mPos, air, FAST_BLOCK_FLAGS);
                     }
                 }
             }

@@ -342,6 +342,16 @@ public class ProgressiveStructureBuilder {
                     boolean modified = false;
 
                     switch (job.structure) {
+                        case HOUSE_NV1 -> {
+                            kingdom.bonusCitizens += 5;
+                            if (player != null) {
+                                player.sendSystemMessage(Component.literal(
+                                        "§a[Reino] Casa concluida! Limite de cidadaos aumentado em §e+5 §a("
+                                                + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens() + ")."
+                                ));
+                            }
+                            modified = true;
+                        }
                         case MINA_NV1, MINA_NV2, MINA_NV3 -> {
                             int above = (job.structure == BuildableStructure.MINA_NV1) ? 4
                                     : (job.structure == BuildableStructure.MINA_NV2 ? 5 : 6);

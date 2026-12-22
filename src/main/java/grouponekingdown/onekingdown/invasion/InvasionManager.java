@@ -497,20 +497,24 @@ public final class InvasionManager {
                 return;
             }
 
-            // Caso contrario, avanca e ataca a estrutura mais proxima
+            // Caso contrario, avanca ate encostar na estrutura antes de atacar
             if (targetKingdom != null && nearestStruct != null) {
-                if (structDistSq <= 4.5 * 4.5) {
+                BlockPos edge = StructureHealthManager.getClosestEdgePoint(nearestStruct, mob.getX(), mob.getZ());
+                double distToEdge = Math.hypot((edge.getX() + 0.5) - mob.getX(), (edge.getZ() + 0.5) - mob.getZ());
+
+                if (structDistSq <= 2.2 * 2.2 && distToEdge <= 2.5) {
                     mob.getNavigation().stop();
                     data.putInt(TAG_INV_STUCK_COUNT, 0);
-                    BlockPos edge = StructureHealthManager.getClosestEdgePoint(nearestStruct, mob.getX(), mob.getZ());
                     mob.getLookControl().setLookAt(edge.getX() + 0.5, edge.getY() + 1.0, edge.getZ() + 0.5);
                     mob.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT);
                     StructureHealthManager.damageStructure(level, targetKingdom, nearestStruct, 10, mob);
                 } else {
-                    BlockPos edge = StructureHealthManager.getClosestEdgePoint(nearestStruct, mob.getX(), mob.getZ());
-                    double distToEdge = Math.hypot(edge.getX() - mob.getX(), edge.getZ() - mob.getZ());
-                    handleProgressAndUnstuck(level, mob, data, edge.getX(), edge.getZ(), distToEdge, 5.0);
-                    moveInvaderStepToward(level, mob, edge.getX(), edge.getZ(), 1.30);
+                    handleProgressAndUnstuck(level, mob, data, edge.getX(), edge.getZ(), distToEdge, 2.5);
+                    if (distToEdge <= 12.0) {
+                        mob.getNavigation().moveTo(edge.getX() + 0.5, edge.getY(), edge.getZ() + 0.5, 1.30);
+                    } else {
+                        moveInvaderStepToward(level, mob, edge.getX(), edge.getZ(), 1.30);
+                    }
                 }
                 return;
             }

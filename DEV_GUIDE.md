@@ -20,17 +20,18 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
   * **Sincronização Inteligente:** `KingdomManager` monitora a posição do jogador (`findKingdomNear(pos, 16)` para não cortar o som na borda da muralha) e só envia `KingdomAudioPayload` quando o modo muda (`NONE`, `CITY`, `INVASION`). `InvasionManager` dispara `"INVASION"` + `"HORN"` ao iniciar e `"VICTORY"` ao vencer.
   * **Controle Anti-Sobreposição (`KingdomSoundManager`):** Interrompe continuamente o `MusicManager` vanilla enquanto uma trilha medieval está ativa e aplica atrasos dedicados (`70` ticks após trombeta, `110` ticks após fanfarra de vitória e `20` ticks entre loops) para impedir cortes abruptos ou sobreposição de faixas.
 
-* **Sistema de Reinos, Salas, Terreno Adaptativo e Performance:** Criação de reinos individuais com formação circular ao redor do centro da sala, lobby aéreo de espera e suporte para até 5 jogadores/NPCs por sala dinâmica (com opções de mapa Aberto/Fechado e tamanho `Pequeno 300`, `Médio 600` ou `Grande 1000`).
+* **Sistema de Reinos, Salas, Terreno Adaptativo, Estradas Suaves e Performance:** Criação de reinos individuais com formação circular ao redor do centro da sala, lobby aéreo de espera e suporte para até 5 jogadores/NPCs por sala dinâmica (com opções de mapa Aberto/Fechado e tamanho `Pequeno 300`, `Médio 600` ou `Grande 1000`).
 
   * **Busca de Formação Sem Chunks (`KingdomManager.ensureRoomFormationInitialized`):** A busca do centro e dos slots em terra firme usa amostragem matemática direta via `ChunkGenerator.getBaseHeight(...)` (`WORLD_SURFACE_WG` / `OCEAN_FLOOR_WG`) e `level.getUncachedNoiseBiome(...)` (`QuartPos`), eliminando o congelamento síncrono de chunks (\~123s → poucos milissegundos).
   * **Nivelamento Adaptativo ao Terreno (`computeBestKingdomSurfaceY` + `getFastCornersPenalty`):** Em vez de forçar todos os reinos para `Y = 63` (o que criava "buracos" cercados por montanhas), `computeBestKingdomSurfaceY` calcula a altura média real da superfície ao redor do centro do reino, e `getFastCornersPenalty` penaliza desníveis acentuados (`diff > 6`) entre o centro e os cantos para priorizar áreas planas.
+  * **Estradas Suaves com Pontes e Cortes em Montanhas (`CastleStructureBuilder.buildSmoothRoad`):** `buildDirtRoadBetween` e `buildDirtRoadToCenter` geram estradas de 5 blocos de largura 100% niveladas lateralmente, com inclinação controlada (máximo de `1` bloco de altura a cada `2` passos), pontes automáticas acima do nível do mar (`Y >= 63`) com base de `PACKED_MUD` e pilares de `COBBLESTONE` a cada 5 passos, além de corte limpo de `4` blocos de altura (`AIR`) em morros e florestas.
   * Cada reino inicia com **4 Guardas Reais**, 1 Mineiro, 1 Fazendeiro, 1 Madeireiro, 1 Construtor Real e o **Herói da Divindade escolhida**.
 
 * **Evolução Automática e Guerra entre Reinos NPC (`KingdomManager` + `NpcKingdomWarManager`):**
 
   * **Progressão Autônoma de Reinos NPC (`tickNpcKingdomProgression`):** No tick do servidor, Reinos NPC executam produção de recursos, reparo de estruturas (`StructureHealthManager.tickBuilderRepair`), barras de vida e ganham **30 XP a cada 30 segundos** (`NPC_PROGRESS_INTERVAL_SECONDS = 30`, `NPC_XP_PER_CYCLE = 30`). Ao subir de Era, atualizam castelo/estruturas automaticamente com aviso no chat e recrutam guardas gradualmente (`2 + currentTier * 2`).
   * **Guerra entre Reinos (`NpcKingdomWarManager`):** A cada **90 segundos** (primeiro ataque após 45s, limite de 10 soldados simultâneos), um Reino NPC lança um esquadrão de soldados (`minecraft:vindicator` via `BuiltInRegistries.ENTITY_TYPE`, com quantidade, vida e espada escalando conforme a Era) contra **outro Reino NPC** ou contra o **reino do jogador**.
-  * **Marcha, Combate e Defesa Ativa (`rallyKingdomDefenders`):** Os soldados marcham com carregamento dinâmico de chunks e anti-travamento (`handleUnstuck`), atacam NPCs, jogadores (fora do Criativo) e causam dano real às estruturas via `StructureHealthManager`. Quando o alvo é o jogador, dispara o diálogo de emergência do Rei. Ao entrarem no raio de 65 blocos do reino alvo, `rallyKingdomDefenders` mobiliza os guardas do reino atacado para contra-atacar.
+  * **Marcha, Combate Corpo-a-Corpo Real e Defesa Ativa (`rallyKingdomDefenders` + `StructureHealthManager.getClosestSolidBlock`):** Os soldados marcham com carregamento dinâmico de chunks e anti-travamento (`handleUnstuck`), atacam NPCs, jogadores (fora do Criativo) e avançam até o **bloco sólido real mais próximo** da parede da estrutura (`distToWall <= 2.4`) antes de golpear — eliminando ataques à distância na borda invisível da `OccupiedArea`. Quando o alvo é o jogador, dispara o diálogo de emergência do Rei. Ao entrarem no raio de 65 blocos do reino alvo, `rallyKingdomDefenders` mobiliza os guardas do reino atacado para contra-atacar.
 
 * **Sistema de Divindades por Era (`KingdomDeity` + `DeityPowerManager`):**
 
@@ -161,7 +162,7 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
 
 * **Sistema Modular de Invasões PvE:**
 
-  * Baseado em `InvasionRegistry` + `InvasionDefinition`, com barra de progresso (`ServerBossEvent`), marchas guiadas com passo de `14` blocos e anti-travamento baseado em aproximação real (`TAG_INV_LAST_DIST` / `handleProgressAndUnstuck`, inclusive ao cercar estruturas), áudio épico (trombeta, batalha com sino e fanfarra de vitória) e comando `/invasao` (`start`, `stop`, `status`).
+  * Baseado em `InvasionRegistry` + `InvasionDefinition`, com barra de progresso (`ServerBossEvent`), marchas guiadas com passo de `14` blocos, anti-travamento baseado em aproximação real (`TAG_INV_LAST_DIST` / `handleProgressAndUnstuck`) e ataque corpo-a-corpo real contra estruturas (`StructureHealthManager.getClosestSolidBlock` com `distToWall <= 2.4`), áudio épico (trombeta, batalha com sino e fanfarra de vitória) e comando `/invasao` (`start`, `stop`, `status`).
   * **Invasão Orc Nv. 1 (`orc_invasion_lv1`):** Nível 7, sem `.nbt`, 2 ondas (`orc_nv1`, `fera_do_pantano`, `verme`).
   * **Invasão Drow (`drow_invasion`):** Nível 12, sem `.nbt`, 3 ondas (`drow_1`, `drow_2`, `drow_3`, `escorpiao_drow`, `minecraft:spider`).
   * **Invasão da Cidadela Infernal (`infernal_citadel`):** Tier 5, carrega `infernal_blackstone_citadel.nbt` e restaura o terreno ao término.
@@ -285,22 +286,22 @@ OneKingdown/
         │   ├── structure/
         │   │   ├── BuildableStructure.java         # Catálogo (enum) incluindo TORRE_MAGO (Era 3), IGREJA_NV1/2, TORRE_VIGIA_NV2 e MINA_NV1..3
         │   │   ├── ProgressiveStructureBuilder.java# Construção camada a camada, orientação da porta, bônus (Mystra) e luz 3D
-        │   │   └── StructureHealthManager.java     # Vida das estruturas, dano por invasores/guerra e reparo pelo Construtor
+        │   │   └── StructureHealthManager.java     # Vida das estruturas, getClosestSolidBlock, dano real na parede e reparo
         │   ├── kingdom/
         │   │   ├── KingdomDeity.java               # Enum das 5 Divindades, descrições por Era e multiplicadores
         │   │   ├── DeityPowerManager.java          # Passivos por tick, combate/abate, poder ativo Era 4 e gestão de Heróis
         │   │   ├── KingdomData.java                # Modelo de dados, slotDeities, deityOrdinal, hasMageTower, OccupiedArea e limite global
         │   │   ├── KingdomManager.java             # Busca sem chunks, altura adaptativa, evolução NPC, guerra, áudio, ranking e HUD
-        │   │   ├── NpcKingdomWarManager.java       # Guerra entre reinos NPC e ataques ao jogador, marcha, dano a estruturas e defesa ativa
+        │   │   ├── NpcKingdomWarManager.java       # Guerra entre reinos NPC/jogador, ataque corpo-a-corpo real e defesa ativa
         │   │   ├── KingdomNpcManager.java          # NPCs, LAST_INTERACTED_NPC, faceEntityToward, reconciliação segura, ordens individuais e /reino definir
-        │   │   ├── CastleStructureBuilder.java     # Terraplanagem, minas subterrâneas (novo_mina_nv1..3), baú frontal
+        │   │   ├── CastleStructureBuilder.java     # Terraplanagem, minas subterrâneas (novo_mina_nv1..3), baú frontal e estradas suaves
         │   │   ├── KingdomEvents.java              # Spawn cap, proteção NPC, morte de Herói/cidadãos e comandos /reino
         │   │   ├── KingdomHudPayload.java          # Registro de payloads e pacote da HUD (15 campos + List<RankingEntry>)
         │   │   └── KingdomHudOverlay.java          # Renderização da HUD recolhível [H] e painel de Ranking de Reinos
         │   └── invasion/
         │       ├── InvasionDefinition.java         # Record que define o molde de qualquer invasão
         │       ├── InvasionRegistry.java           # Registro central (ORC_INVASION_LV1, DROW_INVASION, INFERNAL_CITADEL)
-        │       ├── InvasionManager.java            # Ciclo de vida, ondas, marcha (passo 14 + anti-travamento real), boss bar e áudio
+        │       ├── InvasionManager.java            # Ciclo de vida, ondas, marcha, ataque real na parede, boss bar e áudio
         │       └── InvasionCommand.java            # Comando /invasao (start, stop, status)
         └── resources/
             ├── META-INF/
@@ -409,6 +410,8 @@ OneKingdown/
 
 * **Ordens Individuais (`TroopCommandPayload` + `KingdomNpcManager`):** O General escolhe o alvo (`GUARD`, `CLERIC`, `MAGE`, `HERO` ou `ALL`) e a quantidade no menu `[G]`. `matchesTargetFilter` filtra apenas o grupo selecionado, e `tickClericHealing` retorna `boolean` para que Clérigos sigam suas ordens táticas quando não houver aliados feridos por perto.
 * **Evolução e Guerra NPC (`KingdomManager` + `NpcKingdomWarManager`):** Reinos NPC ganham XP, sobem de Era, recrutam guardas, reparam estruturas e enviam esquadrões de guerra entre si e contra o jogador. `rallyKingdomDefenders` garante que os guardas do reino atacado reajam imediatamente aos invasores.
+* **Dano Corpo-a-Corpo Real em Estruturas (`StructureHealthManager.getClosestSolidBlock`):** Tanto `NpcKingdomWarManager` quanto `InvasionManager` buscam o bloco sólido real mais próximo dentro da `OccupiedArea` (`dy = 1..3`) e exigem `distToWall <= 2.4` antes de executar o golpe, garantindo que tropas encostem fisicamente na parede (com som e partículas no bloco atingido).
+* **Estradas Suaves (`CastleStructureBuilder.buildSmoothRoad`):** Gera estradas de 5 blocos de largura niveladas, com rampa máxima de 1 bloco a cada 2 passos, pontes automáticas sobre água/ravinas e corte limpo de 4 blocos de altura em montanhas.
 * **Ancoragem no Invocador (`LAST_INTERACTED_NPC` + `findSpawnBesideSummoner`):** Ao contratar pela GUI ou comando, o NPC nasce ao redor do Mestre com quem o jogador interagiu por último (ou do Mestre vivo daquele papel).
 * **Spawn Seguro no Castelo (`KingdomNpcManager.findSafeCastleGroundPos`):** Valida o piso térreo (`centerY .. centerY + 3`) e o pátio frontal `+Z`, evitando que Guardas e Heróis nasçam ou fiquem presos no telhado.
 * **Mina Subterrânea (`CastleStructureBuilder.tryPlaceMineNbt` + `KingdomNpcManager`):** Usa `novo_mina_nv1/2/3.nbt` rotacionados em `CLOCKWISE_90`, com baú único frontal (`getMineFrontChestPos`) e Mineiros restritos ao subsolo (`findSafeMineInteriorPos`).
@@ -422,7 +425,7 @@ OneKingdown/
   * `ORC_INVASION_LV1`: ID `orc_invasion_lv1`, `structureId = null`, disparada no **Nível 7**, 2 ondas, 5 inimigos base, barra verde.
   * `DROW_INVASION`: ID `drow_invasion`, `structureId = null`, disparada no **Nível 12**, 3 ondas, 6 inimigos base, barra roxa.
   * `INFERNAL_CITADEL`: ID `infernal_citadel`, disparada no **Tier 5**, 3 ondas, 6 inimigos base, barra vermelha, estrutura `onekingdown:infernal_blackstone_citadel`.
-* **Navegação e Anti-Travamento (`InvasionManager`):** Passo de navegação de `14` blocos (`moveInvaderStepToward`) e `handleProgressAndUnstuck` monitorando redução real da distância (`TAG_INV_LAST_DIST`), destravando mobs em rios, encostas e bordas de estruturas.
+* **Navegação e Anti-Travamento (`InvasionManager`):** Passo de navegação de `14` blocos (`moveInvaderStepToward`), `handleProgressAndUnstuck` monitorando redução real da distância (`TAG_INV_LAST_DIST`) e aproximação direta ao bloco sólido real da estrutura (`getClosestSolidBlock` com `distToWall <= 2.4`).
 * **`InvasionCommand`:** `/invasao start <id>`, `/invasao stop`, `/invasao status`.
 
 ### 5.6. Sistema de Áudio Medieval (`sound/` + `client/KingdomSoundManager.java`)

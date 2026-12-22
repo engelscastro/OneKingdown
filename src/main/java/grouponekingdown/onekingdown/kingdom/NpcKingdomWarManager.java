@@ -45,10 +45,10 @@ public final class NpcKingdomWarManager {
     private static final String TAG_WAR_LAST_DIST = "onekingdown_war_last_dist";
     private static final String TAG_WAR_STUCK = "onekingdown_war_stuck";
 
-    private static final int RAID_INTERVAL_SECONDS = 90; // Tempo entre ataques entre reinos
-    private static final int MAX_ACTIVE_RAIDERS = 10;    // Limite de soldados de guerra simultaneos
+    private static final int RAID_INTERVAL_SECONDS = 90;
+    private static final int MAX_ACTIVE_RAIDERS = 10;
 
-    private static int raidCooldownSeconds = 45;         // Primeiro ataque apos 45s de partida
+    private static int raidCooldownSeconds = 45;
     private static final Set<UUID> activeRaiders = new HashSet<>();
     private static final Set<ChunkPos> forcedChunks = new HashSet<>();
 
@@ -57,7 +57,6 @@ public final class NpcKingdomWarManager {
     public static void tick(ServerLevel level, MinecraftServer server, List<KingdomData.Room> rooms) {
         if (level.getDifficulty() == Difficulty.PEACEFUL) return;
 
-        // 1. Atualiza marcha e combate dos soldados de guerra ativos
         Set<ChunkPos> neededChunks = new HashSet<>();
         List<UUID> snapshot = new ArrayList<>(activeRaiders);
 
@@ -75,7 +74,6 @@ public final class NpcKingdomWarManager {
 
         syncForcedChunks(level, neededChunks);
 
-        // 2. Dispara novo ataque de um Reino NPC quando o cooldown zerar
         raidCooldownSeconds--;
         if (raidCooldownSeconds <= 0) {
             raidCooldownSeconds = RAID_INTERVAL_SECONDS;
@@ -220,6 +218,8 @@ public final class NpcKingdomWarManager {
         double distToKingdom = Math.hypot(targetX - mob.getX(), targetZ - mob.getZ());
 
         if (distToKingdom <= 65.0) {
+            rallyKingdomDefenders(level, mob, targetUuid);
+
             LivingEntity currentTarget = mob.getTarget();
             if (currentTarget != null && currentTarget.isAlive() && mob.distanceToSqr(currentTarget) <= 40.0 * 40.0) {
                 return;
@@ -264,18 +264,22 @@ public final class NpcKingdomWarManager {
             }
 
             if (targetKingdom != null && nearestStruct != null) {
-                if (structDistSq <= 4.5 * 4.5) {
+                BlockPos hitBlock = StructureHealthManager.getClosestSolidBlock(level, nearestStruct, mob.getX(), mob.getZ());
+                double distToWall = Math.hypot((hitBlock.getX() + 0.5) - mob.getX(), (hitBlock.getZ() + 0.5) - mob.getZ());
+
+                if (distToWall <= 2.4) {
                     mob.getNavigation().stop();
                     data.putInt(TAG_WAR_STUCK, 0);
-                    BlockPos edge = StructureHealthManager.getClosestEdgePoint(nearestStruct, mob.getX(), mob.getZ());
-                    mob.getLookControl().setLookAt(edge.getX() + 0.5, edge.getY() + 1.0, edge.getZ() + 0.5);
+                    mob.getLookControl().setLookAt(hitBlock.getX() + 0.5, hitBlock.getY() + 0.5, hitBlock.getZ() + 0.5);
                     mob.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT);
                     StructureHealthManager.damageStructure(level, targetKingdom, nearestStruct, 8, mob);
                 } else {
-                    BlockPos edge = StructureHealthManager.getClosestEdgePoint(nearestStruct, mob.getX(), mob.getZ());
-                    double distToEdge = Math.hypot(edge.getX() - mob.getX(), edge.getZ() - mob.getZ());
-                    handleUnstuck(level, mob, data, edge.getX(), edge.getZ(), distToEdge, 5.0);
-                    moveStepToward(level, mob, edge.getX(), edge.getZ(), 1.30);
+                    handleUnstuck(level, mob, data, hitBlock.getX(), hitBlock.getZ(), distToWall, 2.4);
+                    if (distToWall <= 14.0) {
+                        mob.getNavigation().moveTo(hitBlock.getX() + 0.5, hitBlock.getY(), hitBlock.getZ() + 0.5, 1.30);
+                    } else {
+                        moveStepToward(level, mob, hitBlock.getX(), hitBlock.getZ(), 1.30);
+                    }
                 }
                 return;
             }
@@ -285,6 +289,27 @@ public final class NpcKingdomWarManager {
         if (distToKingdom > 3.5) {
             int[] step = moveStepToward(level, mob, targetX, targetZ, 1.30);
             neededChunks.add(new ChunkPos(step[0] >> 4, step[1] >> 4));
+        }
+    }
+
+    private static void rallyKingdomDefenders(ServerLevel level, Mob raider, String targetUuid) {
+        if (targetUuid == null || targetUuid.isEmpty()) return;
+
+        AABB defenseBox = raider.getBoundingBox().inflate(45.0, 16.0, 45.0);
+        for (Mob defender : level.getEntitiesOfClass(Mob.class, defenseBox, Mob::isAlive)) {
+            if (defender == raider) continue;
+            CompoundTag dTag = defender.getPersistentData();
+            if (dTag.getBoolean(TAG_WAR_RAIDER).orElse(false)) continue;
+            if (dTag.getBoolean(KingdomNpcManager.TAG_PROTECTED).orElse(false)) continue;
+            if (!targetUuid.equals(dTag.getString(KingdomNpcManager.TAG_OWNER).orElse(""))) continue;
+
+            if (defender.getAttribute(Attributes.ATTACK_DAMAGE) == null) continue;
+
+            LivingEntity current = defender.getTarget();
+            if (current == null || !current.isAlive()) {
+                defender.setTarget(raider);
+                defender.getNavigation().moveTo(raider, 1.25);
+            }
         }
     }
 
