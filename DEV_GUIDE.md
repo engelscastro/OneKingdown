@@ -24,7 +24,7 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
 
   * **Busca de Formação Sem Chunks (`KingdomManager.ensureRoomFormationInitialized`):** A busca do centro e dos slots em terra firme usa amostragem matemática direta via `ChunkGenerator.getBaseHeight(...)` (`WORLD_SURFACE_WG` / `OCEAN_FLOOR_WG`) e `level.getUncachedNoiseBiome(...)` (`QuartPos`), eliminando o congelamento síncrono de chunks (\~123s → poucos milissegundos).
   * **Nivelamento Adaptativo ao Terreno (`computeBestKingdomSurfaceY` + `getFastCornersPenalty`):** Em vez de forçar todos os reinos para `Y = 63` (o que criava "buracos" cercados por montanhas), `computeBestKingdomSurfaceY` calcula a altura média real da superfície ao redor do centro do reino, e `getFastCornersPenalty` penaliza desníveis acentuados (`diff > 6`) entre o centro e os cantos para priorizar áreas planas.
-  * **Estradas Suaves com Pontes e Cortes em Montanhas (`CastleStructureBuilder.buildSmoothRoad`):** `buildDirtRoadBetween` e `buildDirtRoadToCenter` geram estradas de 5 blocos de largura 100% niveladas lateralmente, com inclinação controlada (máximo de `1` bloco de altura a cada `2` passos), pontes automáticas acima do nível do mar (`Y >= 63`) com base de `PACKED_MUD` e pilares de `COBBLESTONE` a cada 5 passos, além de corte limpo de `4` blocos de altura (`AIR`) em morros e florestas.
+  * **Estradas Suaves com Pontes e Cortes em Montanhas (`CastleStructureBuilder`):** `buildDirtRoadBetween` e `buildDirtRoadToCenter` geram estradas de 5 blocos de largura niveladas, com base de `PACKED_MUD` sobre água/ar e corte limpo de `4` blocos de altura (`AIR`) em morros e florestas.
   * Cada reino inicia com **4 Guardas Reais**, 1 Mineiro, 1 Fazendeiro, 1 Madeireiro, 1 Construtor Real e o **Herói da Divindade escolhida**.
 
 * **Evolução Automática e Guerra entre Reinos NPC (`KingdomManager` + `NpcKingdomWarManager`):**
@@ -86,7 +86,6 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
     * **Gelo (`MAGE_ICE`, `mago_gelo.png`):** Controle de horda com *Slowness*; a partir do Nv. 3, congela inimigos próximos ao impacto.
     * **Elétrico (`MAGE_LIGHTNING`, `mago_eletrico.png`):** Raio em cadeia em monstros vizinhos; no Nv. 4+, relâmpago visual (`EntityTypes.LIGHTNING_BOLT`).
     * **Terra (`MAGE_EARTH`, `mago_terra.png`):** Maior vida e armadura, disparo com *knockback* + *Weakness*; a partir do Nv. 3, onda de choque em área.
-  * **Ancoragem de Spawn no Invocador (`LAST_INTERACTED_NPC` + `findSpawnBesideSummoner`):** Todos os NPCs invocados pelos Mestres (Magos, Guardas, Clérigos, Trabalhadores e Construtor) nascem ao redor do NPC Mestre com quem o jogador interagiu por último (com fallback para o Mestre vivo correspondente daquele papel).
 
 * **Skins Customizadas `64x64` e Modelos Corrigidos:**
 
@@ -97,24 +96,38 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
 * **Entidade Montável — Tapete Voador (`TapeteVoadorEntity` + `TapeteVoadorModel` + `TapeteVoadorRenderer`):**
 
   * Modelo Blockbench convertido para a API 26.3 (`32x32`, `textures/entity/tapete_voador.png`), com flutuação contínua e ondulação do tecido em `setupAnim`.
-  * Voo livre 3D (`Mob implements PlayerRideable`) guiado pelo *pitch/yaw* da câmera (W/S/A/D), partículas `END_ROD` em movimento, imunidade a dano de queda e **pouso suave automático ao ejetar no `Shift`** (desaceleração horizontal, nivelamento de `xRot` e descida gradual até solo sólido ou superfície da água).
+  * Voo livre 3D (`Mob implements PlayerRideable`) guiado pelo *pitch/yaw* da câmera (W/S/A/D), partículas `END_ROD` em movimento, imunidade a dano de queda e **pouso suave automático ao ejetar no `Shift`**.
 
-* **Progressão em Tiers (Tier 1 a Tier 5):** Evolução de nível do reino (a cada 10 níveis sobe 1 Tier) com melhoria automática das estruturas (`castelo_nv3.nbt`, `castelo_nv4.nbt`, `castelo_nv5.nbt` com ajuste individual de altura `getCastleYOffsetForTier` e minas `novo_mina_nv1/2/3.nbt`), **limpeza completa de vestígios** da construção anterior (incluindo `BlockEntity`, subsolo e fundações) e gatilhos automáticos de invasão por nível (`InvasionManager.onKingdomLevelReached`) e por Tier (`InvasionManager.onCastleTierReached`).
+* **Progressão em Tiers (Tier 1 a Tier 5) e Upgrades Progressivos (`ProgressiveStructureBuilder` + `CastleStructureBuilder`):**
+
+  * Evolução de nível do reino (a cada 10 níveis sobe 1 Tier) e evolução individual das estruturas principais pelos Mestres (Quartel, Mina, Fazenda, Carpintaria e Igreja).
+  * **Orientação Unificada (`getNativeFront`):** `BARRACKS_NV1..3`, `MINA_NV1..3`, `FARM_NV1..3`, `CARPENTER_NV1..3`, `HOUSE_NV1..2`, `IGREJA_NV1..2` e `TORRE_MAGO` usam `Direction.NORTH` como frente nativa tanto no `ProgressiveStructureBuilder` quanto no holograma 3D do `StructurePlacementManager`, evitando estruturas de costas nos upgrades.
+  * **Alinhamento Vertical da Mina (`startConstructionInternal` + `tryPlaceMineNbt`):** `ProgressiveStructureBuilder` calcula `placeY` com a mesma fórmula exata de `CastleStructureBuilder.tryPlaceMineNbt` (`center.getY() + above - size.getY() + 1`), eliminando sobreposição vertical na Mina Nv. 3.
+  * **Baú Frontal Fixado no Chão (`placeFrontChest`):** Posiciona o baú exatamente em `pos.getY()` (nível do chão do reino), garantindo piso sólido abaixo e ar acima — impedindo baús flutuantes em estruturas maiores.
+  * **Preservação Segura de Itens e Bloqueio de Loot Vanilla:**
+    * Na criação inicial (`tier <= 1`), `CastleStructureBuilder` não importa itens pré-existentes (`preserveItems = tier > 1`), garantindo que os baús iniciais nasçam vazios.
+    * Tanto `CastleStructureBuilder.collectAndClearArea` quanto `ProgressiveStructureBuilder.collectAndClearChestsInArea` ignoram qualquer baú com `LootTable` vanilla (`chest.getLootTable() != null`), e o upgrade progressivo varre apenas a superfície (`-2` a `+8`), impedindo que loot de dungeons subterrâneas vá para o baú da Mina.
+    * Os itens salvos durante upgrades pelo Construtor são restaurados automaticamente no novo baú frontal (`restoreItemsIntoChest`), criando baús extras ao lado caso o principal encha.
 
 * **Estruturas Principais e Líderes NPC:**
 
   * **Castelo (Centro):** Abriga o **Rei** (`KINGDOM_KING`, skin `rei.png`, núcleo do reino e ponto de respawn).
   * **Quartel / Barracks (Leste):** Abriga o **Líder da Guarda** (`MASTER_GUARD`, `ROLE_GUARD_LEADER` — recruta Guerreiros e Arqueiros customizados `KINGDOM_GUARD`).
-  * **Mina / Mine (Oeste — Subterrânea):** Carrega `novo_mina_nv1.nbt` (Era 1), `novo_mina_nv2.nbt` (Era 2) e `novo_mina_nv3.nbt` (Era 3+) rotacionadas em `CLOCKWISE_90` (entrada voltada para o Leste / Castelo). Enterrada automaticamente (`tryPlaceMineNbt`), preservando o terreno natural ao redor, convertendo `GRAVEL` em `STONE` e removendo baús internos (`removeChestsInArea`), deixando apenas um **baú único de coleta** na frente da entrada (`getMineFrontChestPos`). O **Mestre da Mina** (`MASTER_MINE`, `ROLE_MINE_MASTER`) fica no chão ao lado da entrada (`getMineMasterPos`), enquanto os **Mineiros** permanecem dentro do subsolo (`findSafeMineInteriorPos`).
+  * **Mina / Mine (Oeste — Subterrânea):** Carrega `mina_nv1.nbt` (Nv. 1), `mina_nv2.nbt` (Nv. 2) e `mina_nv3.nbt` (Nv. 3) rotacionadas em `CLOCKWISE_90` (entrada voltada para o Leste / Castelo). Enterrada automaticamente (`tryPlaceMineNbt`), preservando o terreno natural ao redor, convertendo `GRAVEL` em `STONE` e removendo baús internos (`removeChestsInArea`), deixando apenas um **baú único de coleta** na frente da entrada (`getMineFrontChestPos`). O **Mestre da Mina** (`MASTER_MINE`, `ROLE_MINE_MASTER`) fica no chão ao lado da entrada (`getMineMasterPos`), enquanto os **Mineiros** permanecem dentro do subsolo (`findSafeMineInteriorPos`).
   * **Fazenda / Farm (Norte):** Abriga o **Mestre da Fazenda** (`MASTER_FARM`, `ROLE_FARM_MASTER` — recruta Fazendeiros e produz trigo, pão, carne, batata assada, maçã e maçã dourada conforme o nível).
   * **Carpintaria / Carpenter (Sul):** Abriga o **Mestre Carpinteiro** (`MASTER_CARPENTER`, `ROLE_CARPENTER_MASTER` — abre a `RecruiterScreen` com abas **Madeireiro** e **Construtor**), o **Construtor Real** (`ROLE_BUILDER_UNIT`) e os **Madeireiros** (`ROLE_LUMBERJACK_UNIT`).
   * **Igreja (`igreja_nv1.nbt` / `igreja_nv2.nbt` — Construível pelo General):** Ao concluir a obra (`ProgressiveStructureBuilder.onJobCompleted`), o reino ativa `hasChurch = true`, registra a posição interna segura (`findSafeChurchInteriorPos`) e invoca o **Mestre Clérigo** (`MASTER_CLERIC`, `ROLE_CLERIC_MASTER`), liberando o recrutamento de **Clérigos** (`KINGDOM_CLERIC`, `ROLE_CLERIC_UNIT`) que curam o General e qualquer NPC ferido do próprio reino (com Regeneração a partir do Nv. 3) e obedecem às ordens táticas quando livres.
   * **Torre do Mago (`torre_mago_nv3.nbt` — Construível na Era 3):** Ao concluir a obra, ativa `hasMageTower = true`, registra a posição interna (`setMageTowerPos`) e invoca o **Mago Mestre** (`MASTER_MAGE`, `ROLE_MAGE_MASTER`).
 
+* **Depósito Exclusivo em Baús (`KingdomNpcManager.depositNear` + `tryInsertIntoChest`):**
+
+  * A produção automática tenta depositar primeiro no **baú exato** da coordenada frontal (`center`).
+  * No fallback (raio `±8`, altura `-2` a `+4` para cobrir Nv. 1/2/3), aceita exclusivamente **`ChestBlockEntity`**, ignorando fornalhas, alto-fornos, defumadores e barris internos dos schematics `.nbt`.
+
 * **Preview 3D Holográfico de Estruturas (`StructurePlacementManager`):**
 
-  * Substitui as partículas azuis por um **holograma 3D azul translúcido exato** do arquivo `.nbt` da estrutura escolhida, renderizado via `SubmitCustomGeometryEvent` + `RenderTypes.debugQuads()`.
-  * Faz leitura do `.nbt` pelo classpath com cache em memória (`STRUCTURE_CACHE`) e *face-culling* (renderiza apenas faces externas expostas), acompanhando a rotação em incrementos de 90° em tempo real.
+  * Renderiza um **holograma 3D azul translúcido exato** do arquivo `.nbt` da estrutura escolhida via `SubmitCustomGeometryEvent` + `RenderTypes.debugQuads()`.
+  * Faz leitura do `.nbt` pelo classpath com cache em memória (`STRUCTURE_CACHE`) e *face-culling*, acompanhando a rotação em incrementos de 90° em tempo real.
 
 * **Proteção contra Sobreposição e Torre de Vigia Iluminada (`torre_vigia_nv2.nbt`):**
 
@@ -158,7 +171,7 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
     * **Divindade:** Exibe nome, domínio, Era atual, Herói consagrado, cartões das Eras 1–4 (`[ATIVA]` / `[Bloqueada]`) e botões rápidos **`Ativar Poder (Era 4)`** e **`Chamar Herói`**.
   * **Minimapa (`KingdomMinimapOverlay`):** Inicia em modo **zoom out (`0.25x`)** para visão ampla do território, alternável ciclicamente via tecla **`[Z]`** (`0.25x`, `0.5x`, `1x`, `2x`), além de `[M]` (ocultar) e `[J]` (tela cheia).
   * **Recrutamento (`RecruiterScreen`):** Pergaminho com abas duplas no Quartel e Carpintaria, 4 abas elementais no Mago Mestre (`Fogo | Gelo | Elét. | Terra`), custos Nv. 1–5 e validação visual em tempo real.
-  * **HUD Recolhível (`[H]` — `KingdomHudOverlay`) + Ranking de Reinos:** Painel no canto superior direito sincronizado via `KingdomHudPayload` (15 campos + `List<RankingEntry> rankings`). Logo abaixo do painel principal, exibe o **Ranking de Reinos** ordenado por pontuação (`Tier × 500 + Nível × 100 + Cidadãos × 15 + Guardas × 25`), destacando o próprio jogador em verde e o líder em dourado.
+  * **HUD Recolhível (`[H]` — `KingdomHudOverlay`) + Ranking de Reinos:** Painel no canto superior direito sincronizado via `KingdomHudPayload` (15 campos + `List<RankingEntry> rankings`). Conta apenas itens em **`ChestBlockEntity`** na faixa `centerY - 24` a `centerY + 40`. Em **Minérios** (`isOreOrMetal`), soma **Pedregulho (`COBBLESTONE`)**, Ferro, Ouro, Cobre, Diamante, Esmeralda, Redstone, Lápis-Lazúli, `*_ore`, `raw_*` e `*_ingot`, **excluindo Carvão (`COAL` / `CHARCOAL`)**. Logo abaixo, exibe o **Ranking de Reinos** ordenado por pontuação (`Tier × 500 + Nível × 100 + Cidadãos × 15 + Guardas × 25`), destacando o próprio jogador em verde e o líder em dourado.
 
 * **Sistema Modular de Invasões PvE:**
 
@@ -243,7 +256,7 @@ OneKingdown/
         │   │   └── ModSounds.java                  # Registro DeferredRegister dos 4 SoundEvents medievais
         │   ├── client/
         │   │   ├── KingdomSoundManager.java        # Gerenciador de trilhas (CITY/INVASION), cues e bloqueio de música vanilla
-        │   │   ├── StructurePlacementManager.java  # Holograma 3D azul (.nbt) e posicionamento de estruturas
+        │   │   ├── StructurePlacementManager.java  # Holograma 3D azul (.nbt), getNativeFront unificado e posicionamento
         │   │   ├── map/
         │   │   │   └── WorldMapCache.java          # Cache do mapa do mundo para minimapa
         │   │   ├── gui/
@@ -285,16 +298,16 @@ OneKingdown/
         │   │   └── OrcInvasionMob.java             # Classe base com IA e atributos dos mobs das invasões
         │   ├── structure/
         │   │   ├── BuildableStructure.java         # Catálogo (enum) incluindo TORRE_MAGO (Era 3), IGREJA_NV1/2, TORRE_VIGIA_NV2 e MINA_NV1..3
-        │   │   ├── ProgressiveStructureBuilder.java# Construção camada a camada, orientação da porta, bônus (Mystra) e luz 3D
+        │   │   ├── ProgressiveStructureBuilder.java# Construção camada a camada, placeFrontChest no chão, preservação de baús sem loot vanilla e luz 3D
         │   │   └── StructureHealthManager.java     # Vida das estruturas, getClosestSolidBlock, dano real na parede e reparo
         │   ├── kingdom/
         │   │   ├── KingdomDeity.java               # Enum das 5 Divindades, descrições por Era e multiplicadores
         │   │   ├── DeityPowerManager.java          # Passivos por tick, combate/abate, poder ativo Era 4 e gestão de Heróis
         │   │   ├── KingdomData.java                # Modelo de dados, slotDeities, deityOrdinal, hasMageTower, OccupiedArea e limite global
-        │   │   ├── KingdomManager.java             # Busca sem chunks, altura adaptativa, evolução NPC, guerra, áudio, ranking e HUD
+        │   │   ├── KingdomManager.java             # Busca sem chunks, altura adaptativa, evolução NPC, guerra, áudio, ranking e HUD (ChestBlockEntity + Pedregulho - Carvão)
         │   │   ├── NpcKingdomWarManager.java       # Guerra entre reinos NPC/jogador, ataque corpo-a-corpo real e defesa ativa
-        │   │   ├── KingdomNpcManager.java          # NPCs, LAST_INTERACTED_NPC, faceEntityToward, reconciliação segura, ordens individuais e /reino definir
-        │   │   ├── CastleStructureBuilder.java     # Terraplanagem, minas subterrâneas (novo_mina_nv1..3), baú frontal e estradas suaves
+        │   │   ├── KingdomNpcManager.java          # NPCs, depositNear exclusivo para ChestBlockEntity (raio ±8), faceEntityToward, reconciliação segura e ordens individuais
+        │   │   ├── CastleStructureBuilder.java     # Terraplanagem, minas subterrâneas (mina_nv1..3), baú frontal limpo na criação (tier > 1) e bloqueio de loot tables
         │   │   ├── KingdomEvents.java              # Spawn cap, proteção NPC, morte de Herói/cidadãos e comandos /reino
         │   │   ├── KingdomHudPayload.java          # Registro de payloads e pacote da HUD (15 campos + List<RankingEntry>)
         │   │   └── KingdomHudOverlay.java          # Renderização da HUD recolhível [H] e painel de Ranking de Reinos
@@ -346,20 +359,28 @@ OneKingdown/
             └── data/
                 └── onekingdown/
                     └── structure/
+                        ├── castelo_nv1.nbt
+                        ├── castelo_nv2.nbt
                         ├── castelo_nv3.nbt
                         ├── castelo_nv4.nbt
                         ├── castelo_nv5.nbt
+                        ├── quartel_nv1.nbt
+                        ├── quartel_nv2.nbt
+                        ├── quartel_nv3.nbt
+                        ├── mina_nv1.nbt
+                        ├── mina_nv2.nbt
+                        ├── mina_nv3.nbt
+                        ├── fazenda_nv1.nbt
+                        ├── fazenda_nv2.nbt
+                        ├── fazenda_nv3.nbt
+                        ├── carpintaria_nv1.nbt
+                        ├── carpintaria_nv2.nbt
+                        ├── carpintaria_nv3.nbt
                         ├── dark_fortress_by_matheus.nbt
                         ├── estabulo_nv3.nbt
-                        ├── farm_house_nv2_by_potatoplaysgames.nbt
-                        ├── farm_house_nv4_by_norcik1.nbt
-                        ├── farm_house_nv5.nbt
                         ├── house_nv1.nbt
                         ├── igreja_nv2.nbt
                         ├── infernal_blackstone_citadel.nbt
-                        ├── novo_mina_nv1.nbt
-                        ├── novo_mina_nv2.nbt
-                        ├── novo_mina_nv3.nbt
                         ├── torre_mago_nv3.nbt
                         ├── torre_vigia_nv2.nbt
                         └── workshop_nv3.nbt
@@ -383,7 +404,7 @@ OneKingdown/
 
 1. **Coleta no Servidor (`KingdomManager.sendHudSnapshot`):**
    * Quando `allowReconcile == true` (fora da carência de 5s do login), chama `KingdomNpcManager.reconcileLiveNpcCounts(overworld, kingdom)`.
-   * Varre todos os `BlockEntity` que implementam `Container` dentro dos limites do reino contabilizando `ores`, `wood` e `food`.
+   * Varre todos os **`ChestBlockEntity`** dentro dos limites do reino na faixa vertical `kingdom.centerY - 24` a `kingdom.centerY + 40`, contabilizando `ores` (inclui `COBBLESTONE`, metais e minérios preciosos; exclui `COAL` e `CHARCOAL`), `wood` e `food`.
    * Varre entidades `Animal` e `Monster` dentro da `AABB` do território.
    * Monta e ordena `List<KingdomHudPayload.RankingEntry>` para todos os reinos da sala usando `computeKingdomScore(k)` (`currentTier * 500 + level * 100 + totalCitizens * 15 + guardsCount * 25`).
    * Envia `KingdomHudPayload` via `PacketDistributor.sendToPlayer(player, payload)`.
@@ -409,12 +430,11 @@ OneKingdown/
 ### 5.4. Sistema de NPCs, Tropas Individuais, Magos, Guerra NPC e Construções
 
 * **Ordens Individuais (`TroopCommandPayload` + `KingdomNpcManager`):** O General escolhe o alvo (`GUARD`, `CLERIC`, `MAGE`, `HERO` ou `ALL`) e a quantidade no menu `[G]`. `matchesTargetFilter` filtra apenas o grupo selecionado, e `tickClericHealing` retorna `boolean` para que Clérigos sigam suas ordens táticas quando não houver aliados feridos por perto.
+* **Depósito Seguro de Produção (`KingdomNpcManager.depositNear`):** Prioriza o baú frontal exato (`tryInsertIntoChest`) e faz fallback em raio `±8` filtrando apenas `ChestBlockEntity`, evitando desvios para fornalhas ou barris internos dos schematics.
 * **Evolução e Guerra NPC (`KingdomManager` + `NpcKingdomWarManager`):** Reinos NPC ganham XP, sobem de Era, recrutam guardas, reparam estruturas e enviam esquadrões de guerra entre si e contra o jogador. `rallyKingdomDefenders` garante que os guardas do reino atacado reajam imediatamente aos invasores.
 * **Dano Corpo-a-Corpo Real em Estruturas (`StructureHealthManager.getClosestSolidBlock`):** Tanto `NpcKingdomWarManager` quanto `InvasionManager` buscam o bloco sólido real mais próximo dentro da `OccupiedArea` (`dy = 1..3`) e exigem `distToWall <= 2.4` antes de executar o golpe, garantindo que tropas encostem fisicamente na parede (com som e partículas no bloco atingido).
-* **Estradas Suaves (`CastleStructureBuilder.buildSmoothRoad`):** Gera estradas de 5 blocos de largura niveladas, com rampa máxima de 1 bloco a cada 2 passos, pontes automáticas sobre água/ravinas e corte limpo de 4 blocos de altura em montanhas.
-* **Ancoragem no Invocador (`LAST_INTERACTED_NPC` + `findSpawnBesideSummoner`):** Ao contratar pela GUI ou comando, o NPC nasce ao redor do Mestre com quem o jogador interagiu por último (ou do Mestre vivo daquele papel).
 * **Spawn Seguro no Castelo (`KingdomNpcManager.findSafeCastleGroundPos`):** Valida o piso térreo (`centerY .. centerY + 3`) e o pátio frontal `+Z`, evitando que Guardas e Heróis nasçam ou fiquem presos no telhado.
-* **Mina Subterrânea (`CastleStructureBuilder.tryPlaceMineNbt` + `KingdomNpcManager`):** Usa `novo_mina_nv1/2/3.nbt` rotacionados em `CLOCKWISE_90`, com baú único frontal (`getMineFrontChestPos`) e Mineiros restritos ao subsolo (`findSafeMineInteriorPos`).
+* **Mina Subterrânea e Upgrades (`CastleStructureBuilder` + `ProgressiveStructureBuilder`):** Usa `mina_nv1/2/3.nbt` rotacionados em `CLOCKWISE_90`, altura unificada (`center.getY() + above - size.getY() + 1`), baú único frontal fixado no chão (`placeFrontChest`), preservação de itens sem *loot tables* vanilla e Mineiros restritos ao subsolo (`findSafeMineInteriorPos`).
 * **Igreja e Torre do Mago (`ProgressiveStructureBuilder.onJobCompleted`):** O Mestre Clérigo nasce dentro da igreja (`findSafeChurchInteriorPos`) e o Mago Mestre assume a `TORRE_MAGO` (`torre_mago_nv3.nbt`, Era 3), com orientação da frente ajustada em `getNativeFront`.
 * **Torre de Vigia (`ProgressiveStructureBuilder.emitWatchtowerLight`):** Posiciona blocos invisíveis `Blocks.LIGHT` (nível 15) em um raio de 25 blocos.
 * **Controle de Spawn Natural (`KingdomEvents.onMobSpawnPositionCheck`):** Impede `REINFORCEMENT`, `PATROL` e limita monstros naturais a 4 simultâneos dentro do reino + 48 blocos de margem.
@@ -441,7 +461,7 @@ OneKingdown/
 Ao clonar o repositório em outro PC, o erro mais comum é `UnsupportedClassVersionError: class file version 69.0, this version only recognizes up to 65.0` (IntelliJ usando Java 21). Configure:
 
 1. **Project SDK:** `Ctrl + Alt + Shift + S` → **Project** → **JDK 25**.
-2. **Gradle JVM:** `Ctrl + Alt + S` → **Build, Execution, Deployment > Build Tools > Gradle** → **Gradle JVM**: **JDK 25**.
+2. **Gradle JVM:** `Ctrl + Alt + Shift + S` → **Build, Execution, Deployment > Build Tools > Gradle** → **Gradle JVM**: **JDK 25**.
 3. **Run Configuration:** Confirme **JDK 25** na configuração de execução (`runClient`) e recarregue o Gradle (`Ctrl + Shift + O`).
 
 ### 6.2. Produtividade em Tempo Real (HotSwap e Recarga sem Reiniciar)
@@ -477,7 +497,6 @@ git push origin main
    * Criar entidades customizadas de demônios para substituir os mobs vanilla da `INFERNAL_CITADEL`.
    * Opcional: adicionar estruturas `.nbt` dedicadas (acampamento orc / posto avançado drow) para as invasões de nível 7 e 12.
 4. **Estruturas Dedicadas por Tier e HUD:**
-   * Adicionar schematics `.nbt` dedicados para `carpenter_tier_1..5` e `barracks_tier_1..5`.
    * Exibir os contadores de `Clerigos`, `Magos` e status/cooldown da `Divindade` diretamente no painel recolhível `[H]` (`KingdomHudPayload` + `KingdomHudOverlay`).
 5. **Guerra PvP e Diplomacia entre Reinos:**
    * Permitir que jogadores enviem tropas para atacar reinos vizinhos (NPC ou outros jogadores) diretamente pelo menu `[G]` e adicionar sistema de alianças/tréguas.

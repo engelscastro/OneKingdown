@@ -8,6 +8,7 @@ import grouponekingdown.onekingdown.structure.BuildableStructure;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.rendertype.RenderTypes;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
@@ -55,7 +56,41 @@ public class StructurePlacementManager {
     }
 
     public static int getRotationDegrees() {
-        return rotationSteps * 90;
+        return computeEffectiveRotationSteps(activeStructure) * 90;
+    }
+
+    private static Direction getNativeFront(BuildableStructure structure) {
+        if (structure == null) return Direction.SOUTH;
+        return switch (structure) {
+            case BARRACKS_NV1, BARRACKS_NV2, BARRACKS_NV3,
+                 FARM_NV1, FARM_NV2, FARM_NV3,
+                 MINA_NV1, MINA_NV2, MINA_NV3,
+                 CARPENTER_NV1, CARPENTER_NV2, CARPENTER_NV3,
+                 HOUSE_NV1, HOUSE_NV2,
+                 IGREJA_NV1, IGREJA_NV2,
+                 TORRE_MAGO -> Direction.NORTH;
+            default -> Direction.SOUTH;
+        };
+    }
+
+    private static int dirIndex(Direction dir) {
+        return switch (dir) {
+            case SOUTH -> 0;
+            case WEST -> 1;
+            case NORTH -> 2;
+            case EAST -> 3;
+            default -> 0;
+        };
+    }
+
+    private static int computeEffectiveRotationSteps(BuildableStructure structure) {
+        if (structure == null) return 0;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return rotationSteps;
+
+        Direction desiredFront = mc.player.getDirection().getOpposite();
+        Direction nativeFront = getNativeFront(structure);
+        return Math.floorMod(dirIndex(desiredFront) - dirIndex(nativeFront), 4);
     }
 
     public static void startPlacing(BuildableStructure structure) {
@@ -84,7 +119,7 @@ public class StructurePlacementManager {
                 lastTargetPos.getX(),
                 lastTargetPos.getY(),
                 lastTargetPos.getZ(),
-                rotationSteps
+                computeEffectiveRotationSteps(activeStructure)
         ));
         activeStructure = null;
         lastTargetPos = null;
@@ -116,7 +151,7 @@ public class StructurePlacementManager {
 
         BuildableStructure structure = activeStructure;
         BlockPos center = lastTargetPos;
-        int rot = rotationSteps;
+        int rot = computeEffectiveRotationSteps(structure);
 
         CachedStructure cached = getOrLoadStructure(structure);
         Vec3 camPos = event.getLevelRenderState().cameraRenderState.pos;

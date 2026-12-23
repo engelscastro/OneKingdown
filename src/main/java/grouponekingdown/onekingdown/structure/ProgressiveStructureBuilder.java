@@ -17,7 +17,11 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
@@ -56,10 +60,11 @@ public class ProgressiveStructureBuilder {
      */
     private static Direction getNativeFront(BuildableStructure structure) {
         return switch (structure) {
-            case FARM_NV1, FARM_NV2, FARM_NV3,
+            case BARRACKS_NV1, BARRACKS_NV2, BARRACKS_NV3,
+                 FARM_NV1, FARM_NV2, FARM_NV3,
                  MINA_NV1, MINA_NV2, MINA_NV3,
                  CARPENTER_NV1, CARPENTER_NV2, CARPENTER_NV3,
-                 HOUSE_NV1,
+                 HOUSE_NV1, HOUSE_NV2,
                  IGREJA_NV1, IGREJA_NV2,
                  TORRE_MAGO -> Direction.NORTH;
             default -> Direction.SOUTH;
@@ -98,6 +103,16 @@ public class ProgressiveStructureBuilder {
 
     public static boolean startConstruction(ServerLevel level, KingdomData.Kingdom kingdom, BuildableStructure structure,
                                             BlockPos center, Rotation rotation, ServerPlayer player) {
+        return startConstructionInternal(level, kingdom, structure, center, null, player, false);
+    }
+
+    public static boolean startUpgrade(ServerLevel level, KingdomData.Kingdom kingdom, BuildableStructure structure,
+                                       BlockPos center, Direction fixedFront, ServerPlayer player) {
+        return startConstructionInternal(level, kingdom, structure, center, fixedFront, player, true);
+    }
+
+    private static boolean startConstructionInternal(ServerLevel level, KingdomData.Kingdom kingdom, BuildableStructure structure,
+                                                     BlockPos center, Direction fixedFront, ServerPlayer player, boolean isUpgrade) {
         Mob builderNpc = KingdomNpcManager.getOrSpawnBuilder(level, kingdom);
         UUID builderNpcUuid = builderNpc != null ? builderNpc.getUUID() : null;
         double speedMult = kingdom.getDeity().getBuilderSpeedMultiplier(kingdom.currentTier);
@@ -131,17 +146,36 @@ public class ProgressiveStructureBuilder {
 
         StructureTemplate template = templateOpt.get();
         Vec3i size = template.getSize();
-        BlockPos adjustedCenter = center.offset(0, structure.yOffset, 0);
+        int placeY;
+        if (structure == BuildableStructure.MINA_NV1
+                || structure == BuildableStructure.MINA_NV2
+                || structure == BuildableStructure.MINA_NV3) {
+            int above = (structure == BuildableStructure.MINA_NV1) ? 4
+                    : (structure == BuildableStructure.MINA_NV2 ? 5 : 6);
+            placeY = Math.max(level.getMinY() + 2, center.getY() + above - size.getY() + 1);
+        } else {
+            placeY = center.getY() + structure.yOffset;
+        }
+        BlockPos adjustedCenter = new BlockPos(center.getX(), placeY, center.getZ());
         BlockPos placeOrigin = new BlockPos(
                 adjustedCenter.getX() - (size.getX() / 2),
-                adjustedCenter.getY(),
+                placeY,
                 adjustedCenter.getZ() - (size.getZ() / 2)
         );
 
-        // Sempre orienta a frente da estrutura diretamente para o jogador
-        Direction desiredFront = player.getDirection().getOpposite();
+        // Usa a direcao fixa em upgrades ou orienta para o jogador em novas obras
+        Direction desiredFront = (fixedFront != null) ? fixedFront : player.getDirection().getOpposite();
         Direction nativeFront = getNativeFront(structure);
         Rotation effectiveRotation = rotationBetween(nativeFront, desiredFront);
+
+        List<ItemStack> savedItems = new ArrayList<>();
+        if (isUpgrade) {
+            int saveRadius = Math.max(16, (Math.max(size.getX(), size.getZ()) / 2) + 6);
+            int saveDepth = (structure == BuildableStructure.MINA_NV1
+                    || structure == BuildableStructure.MINA_NV2
+                    || structure == BuildableStructure.MINA_NV3) ? 24 : 4;
+            savedItems.addAll(collectAndClearChestsInArea(level, center, saveRadius, saveDepth));
+        }
 
         int totalLayers = Math.max(1, size.getY());
         int totalTicks = Math.max(20, (int) Math.round((structure.buildTimeSeconds * 20) / speedMult));
@@ -161,7 +195,9 @@ public class ProgressiveStructureBuilder {
                 structure.displayName,
                 player.getUUID(),
                 builderNpcUuid,
-                ticksPerLayer
+                ticksPerLayer,
+                isUpgrade,
+                savedItems
         ));
         return true;
     }
@@ -303,12 +339,85 @@ public class ProgressiveStructureBuilder {
         return job.nextLayer >= job.size.getY();
     }
 
-    private static void placeFrontChest(ServerLevel level, BlockPos pos) {
+    private static BlockPos placeFrontChest(ServerLevel level, BlockPos pos) {
         level.getChunk(pos.getX() >> 4, pos.getZ() >> 4);
-        int safeY = KingdomNpcManager.findSafeStandingY(level, pos.getX(), pos.getY() - 2, pos.getZ());
-        BlockPos chestPos = new BlockPos(pos.getX(), safeY, pos.getZ());
+        BlockPos chestPos = new BlockPos(pos.getX(), pos.getY(), pos.getZ());
+        if (level.getBlockState(chestPos.below()).isAir() || !level.getFluidState(chestPos.below()).isEmpty()) {
+            level.setBlock(chestPos.below(), Blocks.COBBLESTONE.defaultBlockState(), Block.UPDATE_ALL);
+        }
         level.setBlock(chestPos.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
         level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), Block.UPDATE_ALL);
+        return chestPos;
+    }
+
+    private static List<ItemStack> collectAndClearChestsInArea(ServerLevel level, BlockPos center, int radius, int depth) {
+        List<ItemStack> items = new ArrayList<>();
+        // Varre apenas a altura da superficie (onde fica o bau frontal), sem pegar dungeons no subsolo
+        BlockPos min = center.offset(-radius, -2, -radius);
+        BlockPos max = center.offset(radius, 8, radius);
+
+        for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
+            if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+            BlockEntity be = level.getBlockEntity(pos);
+            if (be instanceof ChestBlockEntity container) {
+                // Ignora baus com loot table vanilla (dungeons / mineshafts / estruturas)
+                if (container.getLootTable() != null) continue;
+
+                for (int i = 0; i < container.getContainerSize(); i++) {
+                    ItemStack stack = container.getItem(i);
+                    if (!stack.isEmpty()) {
+                        items.add(stack.copy());
+                    }
+                }
+                container.clearContent();
+                be.setChanged();
+            }
+        }
+        return items;
+    }
+
+    private static void restoreItemsIntoChest(ServerLevel level, BlockPos primaryChestPos, List<ItemStack> items) {
+        if (items == null || items.isEmpty()) return;
+
+        List<ItemStack> remaining = new ArrayList<>(items);
+        insertAllIntoChest(level, primaryChestPos, remaining);
+
+        // Se o bau principal encher, coloca baus extras ao lado para nao perder nada
+        int[][] extraOffsets = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] off : extraOffsets) {
+            if (remaining.isEmpty()) break;
+            BlockPos extraPos = placeFrontChest(level, primaryChestPos.offset(off[0], 0, off[1]));
+            insertAllIntoChest(level, extraPos, remaining);
+        }
+    }
+
+    private static void insertAllIntoChest(ServerLevel level, BlockPos chestPos, List<ItemStack> remaining) {
+        BlockEntity be = level.getBlockEntity(chestPos);
+        if (!(be instanceof Container container)) return;
+
+        Iterator<ItemStack> it = remaining.iterator();
+        while (it.hasNext()) {
+            ItemStack toInsert = it.next();
+            if (toInsert.isEmpty()) {
+                it.remove();
+                continue;
+            }
+            for (int i = 0; i < container.getContainerSize() && !toInsert.isEmpty(); i++) {
+                ItemStack slot = container.getItem(i);
+                if (slot.isEmpty()) {
+                    container.setItem(i, toInsert.copy());
+                    toInsert.setCount(0);
+                } else if (ItemStack.isSameItemSameComponents(slot, toInsert) && slot.getCount() < slot.getMaxStackSize()) {
+                    int canAdd = Math.min(toInsert.getCount(), slot.getMaxStackSize() - slot.getCount());
+                    slot.grow(canAdd);
+                    toInsert.shrink(canAdd);
+                }
+            }
+            if (toInsert.isEmpty()) {
+                it.remove();
+            }
+        }
+        be.setChanged();
     }
 
     private static BlockPos offsetFrontSide(BlockPos center, Direction front, int forward, int rightSide) {
@@ -342,11 +451,11 @@ public class ProgressiveStructureBuilder {
                     boolean modified = false;
 
                     switch (job.structure) {
-                        case HOUSE_NV1 -> {
+                        case HOUSE_NV1, HOUSE_NV2 -> {
                             kingdom.bonusCitizens += 5;
                             if (player != null) {
                                 player.sendSystemMessage(Component.literal(
-                                        "§a[Reino] Casa concluida! Limite de cidadaos aumentado em §e+5 §a("
+                                        "§a[Reino] " + job.displayName + " concluida! Limite de cidadaos aumentado em §e+5 §a("
                                                 + kingdom.getTotalCitizens() + "/" + kingdom.getMaxCitizens() + ")."
                                 ));
                             }
@@ -358,41 +467,65 @@ public class ProgressiveStructureBuilder {
                             int frontOffset = (job.structure == BuildableStructure.MINA_NV1) ? 8
                                     : (job.structure == BuildableStructure.MINA_NV2 ? 11 : 13);
 
+                            if (job.isUpgrade) {
+                                job.savedChestItems.addAll(collectAndClearChestsInArea(level, center, 16, 24));
+                            }
                             CastleStructureBuilder.tryPlaceMineNbt(level, job.structure.nbtName, center, job.rotation, above);
                             CastleStructureBuilder.removeChestsInArea(level, center, 16, 24);
 
-                            BlockPos chestPos = offsetFrontSide(center, front, frontOffset, -3);
-                            placeFrontChest(level, chestPos);
-
-                            BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
-                            KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
-                                    KingdomNpcManager.ROLE_MINE_MASTER, "§b§lMestre da Mina", masterPos, npcYaw);
+                            BlockPos chestPos = placeFrontChest(level, offsetFrontSide(center, front, frontOffset, -3));
+                            if (job.isUpgrade) {
+                                restoreItemsIntoChest(level, chestPos, job.savedChestItems);
+                                KingdomNpcManager.syncKingdomNpcs(level, kingdom);
+                            } else {
+                                BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
+                                KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
+                                        KingdomNpcManager.ROLE_MINE_MASTER, "§b§lMestre da Mina", masterPos, npcYaw);
+                            }
                             modified = true;
                         }
                         case FARM_NV1, FARM_NV2, FARM_NV3, FARM_NV4, FARM_NV5 -> {
                             int frontOffset = (job.structure == BuildableStructure.FARM_NV1) ? 8
                                     : (job.structure == BuildableStructure.FARM_NV2 ? 10 : 12);
+                            if (job.isUpgrade) {
+                                job.savedChestItems.addAll(collectAndClearChestsInArea(level, center, halfMax + 6, 4));
+                            }
                             CastleStructureBuilder.removeChestsInArea(level, center, halfMax + 4, 2);
 
-                            BlockPos chestPos = offsetFrontSide(center, front, frontOffset, -3);
-                            placeFrontChest(level, chestPos);
-
-                            BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
-                            KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
-                                    KingdomNpcManager.ROLE_FARM_MASTER, "§a§lMestre da Fazenda", masterPos, npcYaw);
+                            BlockPos chestPos = placeFrontChest(level, offsetFrontSide(center, front, frontOffset, -3));
+                            if (job.isUpgrade) {
+                                restoreItemsIntoChest(level, chestPos, job.savedChestItems);
+                                KingdomNpcManager.syncKingdomNpcs(level, kingdom);
+                            } else {
+                                BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
+                                KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
+                                        KingdomNpcManager.ROLE_FARM_MASTER, "§a§lMestre da Fazenda", masterPos, npcYaw);
+                            }
                             modified = true;
                         }
                         case CARPENTER_NV1, CARPENTER_NV2, CARPENTER_NV3 -> {
                             int frontOffset = (job.structure == BuildableStructure.CARPENTER_NV1) ? 8
                                     : (job.structure == BuildableStructure.CARPENTER_NV2 ? 10 : 12);
+                            if (job.isUpgrade) {
+                                job.savedChestItems.addAll(collectAndClearChestsInArea(level, center, halfMax + 6, 4));
+                            }
                             CastleStructureBuilder.removeChestsInArea(level, center, halfMax + 4, 2);
 
-                            BlockPos chestPos = offsetFrontSide(center, front, frontOffset, -3);
-                            placeFrontChest(level, chestPos);
-
-                            BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
-                            KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
-                                    KingdomNpcManager.ROLE_CARPENTER_MASTER, "§6§lMestre Carpinteiro", masterPos, npcYaw);
+                            BlockPos chestPos = placeFrontChest(level, offsetFrontSide(center, front, frontOffset, -3));
+                            if (job.isUpgrade) {
+                                restoreItemsIntoChest(level, chestPos, job.savedChestItems);
+                                KingdomNpcManager.syncKingdomNpcs(level, kingdom);
+                            } else {
+                                BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
+                                KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
+                                        KingdomNpcManager.ROLE_CARPENTER_MASTER, "§6§lMestre Carpinteiro", masterPos, npcYaw);
+                            }
+                            modified = true;
+                        }
+                        case BARRACKS_NV1, BARRACKS_NV2, BARRACKS_NV3, CASTLE_NV1, CASTLE_NV2, CASTLE_NV3, CASTLE_NV4, CASTLE_NV5 -> {
+                            if (job.isUpgrade) {
+                                KingdomNpcManager.syncKingdomNpcs(level, kingdom);
+                            }
                             modified = true;
                         }
                         case IGREJA_NV1, IGREJA_NV2 -> {
@@ -402,7 +535,7 @@ public class ProgressiveStructureBuilder {
                                 kingdom.hasChurch = true;
                                 kingdom.setChurchPos(insidePos);
                                 KingdomNpcManager.syncKingdomNpcs(level, kingdom);
-                            } else {
+                            } else if (!job.isUpgrade) {
                                 KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
                                         KingdomNpcManager.ROLE_CLERIC_MASTER, "§d§lMestre Clérigo", insidePos, npcYaw);
                             }
@@ -415,7 +548,7 @@ public class ProgressiveStructureBuilder {
                             if (!kingdom.hasMageTower) {
                                 kingdom.setMageTowerPos(insidePos);
                                 KingdomNpcManager.syncKingdomNpcs(level, kingdom);
-                            } else {
+                            } else if (!job.isUpgrade) {
                                 KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
                                         KingdomNpcManager.ROLE_MAGE_MASTER, "§b§lMago Mestre", insidePos, npcYaw);
                             }
@@ -885,6 +1018,7 @@ public class ProgressiveStructureBuilder {
     private static class ConstructionJob {
         final BuildableStructure structure;
         final boolean isWallJob;
+        final boolean isUpgrade;
         final String nbtName;
         final StructureTemplate template;
         final Vec3i size;
@@ -903,6 +1037,7 @@ public class ProgressiveStructureBuilder {
         final UUID builderNpcUuid;
         final double ticksPerLayer;
         final double blocksPerTick;
+        final List<ItemStack> savedChestItems;
 
         boolean builderArrived = false;
         int approachTicks = 0;
@@ -910,14 +1045,16 @@ public class ProgressiveStructureBuilder {
         int nextLayer = 0;
         int nextBlockIndex = 0;
 
-        private ConstructionJob(BuildableStructure structure, boolean isWallJob, String nbtName,
+        private ConstructionJob(BuildableStructure structure, boolean isWallJob, boolean isUpgrade, String nbtName,
                                 StructureTemplate template, Vec3i size, BlockPos surfaceCenter,
                                 BlockPos targetCenter, BlockPos placeOrigin, Rotation rotation,
                                 Direction frontDirection, List<BlockPlacement> wallPlacements,
                                 KingdomData.Kingdom kingdom, String displayName, UUID ownerPlayerUuid,
-                                UUID builderNpcUuid, double ticksPerLayer, double blocksPerTick) {
+                                UUID builderNpcUuid, double ticksPerLayer, double blocksPerTick,
+                                List<ItemStack> savedChestItems) {
             this.structure = structure;
             this.isWallJob = isWallJob;
+            this.isUpgrade = isUpgrade;
             this.nbtName = nbtName;
             this.template = template;
             this.size = size;
@@ -936,24 +1073,26 @@ public class ProgressiveStructureBuilder {
             this.builderNpcUuid = builderNpcUuid;
             this.ticksPerLayer = ticksPerLayer;
             this.blocksPerTick = blocksPerTick;
+            this.savedChestItems = savedChestItems;
         }
 
         static ConstructionJob forNbt(BuildableStructure structure, String nbtName, StructureTemplate template,
                                       Vec3i size, BlockPos surfaceCenter, BlockPos targetCenter,
                                       BlockPos placeOrigin, Rotation rotation, Direction frontDirection,
                                       KingdomData.Kingdom kingdom, String displayName, UUID ownerPlayerUuid,
-                                      UUID builderNpcUuid, double ticksPerLayer) {
-            return new ConstructionJob(structure, false, nbtName, template, size, surfaceCenter, targetCenter,
+                                      UUID builderNpcUuid, double ticksPerLayer, boolean isUpgrade,
+                                      List<ItemStack> savedChestItems) {
+            return new ConstructionJob(structure, false, isUpgrade, nbtName, template, size, surfaceCenter, targetCenter,
                     placeOrigin, rotation, frontDirection, List.of(), kingdom, displayName, ownerPlayerUuid,
-                    builderNpcUuid, ticksPerLayer, 0.0);
+                    builderNpcUuid, ticksPerLayer, 0.0, savedChestItems);
         }
 
         static ConstructionJob forWall(BuildableStructure structure, List<BlockPlacement> placements,
                                        KingdomData.Kingdom kingdom, String displayName, UUID ownerPlayerUuid,
                                        UUID builderNpcUuid, double blocksPerTick) {
-            return new ConstructionJob(structure, true, "", null, Vec3i.ZERO, BlockPos.ZERO, BlockPos.ZERO,
+            return new ConstructionJob(structure, true, false, "", null, Vec3i.ZERO, BlockPos.ZERO, BlockPos.ZERO,
                     BlockPos.ZERO, Rotation.NONE, Direction.SOUTH, placements, kingdom, displayName, ownerPlayerUuid,
-                    builderNpcUuid, 0.0, blocksPerTick);
+                    builderNpcUuid, 0.0, blocksPerTick, new ArrayList<>());
         }
     }
 }

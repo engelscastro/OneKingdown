@@ -207,13 +207,23 @@ public class GeneralCommandScreen extends Screen {
             int rowIndex = i - scrollOffset;
             int rowY = top + 98 + (rowIndex * ROW_HEIGHT);
             int woodCost = structure.getWoodCost(tier);
-            int oreCost = structure.getOreCost(tier);
+            int stoneCost = structure.getStoneCost();
+            int goldCost = structure.getGoldCost();
 
             String leftText = (selectedStructureEra == 0)
                     ? "◆ " + structure.displayName + " (Era " + structure.requiredTier + ")"
                     : "◆ " + structure.displayName;
-            String rightText = (oreCost > 0 ? "Mad " + woodCost + " · Min " + oreCost : "Mad " + woodCost)
-                    + " · " + structure.buildTimeSeconds + "s";
+            StringBuilder costSb = new StringBuilder();
+            if (woodCost > 0) costSb.append("Mad ").append(woodCost);
+            if (stoneCost > 0) {
+                if (!costSb.isEmpty()) costSb.append(" · ");
+                costSb.append("Ped ").append(stoneCost);
+            }
+            if (goldCost > 0) {
+                if (!costSb.isEmpty()) costSb.append(" · ");
+                costSb.append("Ouro ").append(goldCost);
+            }
+            String rightText = costSb + " · " + structure.buildTimeSeconds + "s";
 
             addMedievalButton(contentLeft, rowY, btnWidth, 20, leftText, rightText,
                     ButtonStyle.ITEM_ROW, false, true, () -> {

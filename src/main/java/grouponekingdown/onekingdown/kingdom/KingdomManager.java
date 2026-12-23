@@ -851,14 +851,14 @@ public class KingdomManager {
         }
 
         if (upgraded) {
-            CastleStructureBuilder.buildOrUpgradeCastle(overworld, kingdom);
             KingdomNpcManager.syncKingdomNpcs(overworld, kingdom);
 
             KingdomDeity deity = kingdom.getDeity();
             String unlockedPower = deity.getEraDescription(kingdom.currentTier);
 
             player.sendSystemMessage(Component.literal(
-                    "§6§l[OneKingdown] EVOLUCAO! Castelo e construcoes atualizados para a Era " + kingdom.currentTier + "!"
+                    "§6§l[OneKingdown] EVOLUCAO! Seu reino alcancou a Era " + kingdom.currentTier
+                            + "! §7(Evolua suas estruturas falando com os Mestres ou Construtor)"
             ));
             player.sendSystemMessage(Component.literal(
                     deity.chatColor + "§l[Bênção de " + deity.displayName + "] §f" + unlockedPower
@@ -1108,10 +1108,10 @@ public class KingdomManager {
                 var chunk = overworld.getChunk(cx, cz);
                 for (BlockEntity be : chunk.getBlockEntities().values()) {
                     BlockPos pos = be.getBlockPos();
-                    if (!kingdom.contains(pos) || pos.getY() < kingdom.centerY - 2 || pos.getY() > kingdom.centerY + 30) {
+                    if (!kingdom.contains(pos) || pos.getY() < kingdom.centerY - 24 || pos.getY() > kingdom.centerY + 40) {
                         continue;
                     }
-                    if (be instanceof Container container) {
+                    if (be instanceof net.minecraft.world.level.block.entity.ChestBlockEntity container) {
                         for (int i = 0; i < container.getContainerSize(); i++) {
                             ItemStack stack = container.getItem(i);
                             if (stack.isEmpty()) continue;
@@ -1188,7 +1188,10 @@ public class KingdomManager {
     }
 
     private static boolean isOreOrMetal(Item item, String path) {
-        return item == Items.COAL || item == Items.CHARCOAL
+        if (item == Items.COAL || item == Items.CHARCOAL || path.contains("coal")) {
+            return false;
+        }
+        return item == Items.COBBLESTONE
                 || item == Items.IRON_INGOT || item == Items.GOLD_INGOT || item == Items.COPPER_INGOT
                 || item == Items.DIAMOND || item == Items.EMERALD || item == Items.REDSTONE || item == Items.LAPIS_LAZULI
                 || path.contains("_ore") || path.startsWith("raw_") || path.endsWith("_ingot");

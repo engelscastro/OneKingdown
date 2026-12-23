@@ -20,6 +20,7 @@ public class KingdomData {
         public int minZ;
         public int maxZ;
         public int baseY = 63;
+        public int level = 1;
         public int hp = 250;
         public int maxHp = 250;
         public boolean destroyed = false;
@@ -39,6 +40,7 @@ public class KingdomData {
             this.minZ = minZ;
             this.maxZ = maxZ;
             this.baseY = baseY;
+            this.level = 1;
             this.maxHp = Math.max(1, maxHp);
             this.hp = this.maxHp;
             this.destroyed = false;
@@ -132,8 +134,8 @@ public class KingdomData {
         public int level = 1;
         public int xp = 0;
         public int currentTier = 1;
+        public int wallLevel = 0;
 
-        // Tropas e trabalhadores contratados pelo General
         public int guardsCount = 4;
         public int minersCount = 1;
         public int farmersCount = 1;
@@ -141,25 +143,20 @@ public class KingdomData {
         public int buildersCount = 1;
         public int clericsCount = 0;
         public int magesCount = 0;
-        public int bonusCitizens = 0; // +5 por cada house_nv1.nbt construida
+        public int bonusCitizens = 0;
         public int extraMastersCount = 0;
 
-        // Posicao da Igreja (igreja_nv2.nbt) quando construida pelo General
         public boolean hasChurch = false;
         public int churchX = 0;
         public int churchY = 0;
         public int churchZ = 0;
 
-        // Posicao da Torre do Mago (torre_mago_nv3.nbt) quando construida pelo General
         public boolean hasMageTower = false;
         public int mageTowerX = 0;
         public int mageTowerY = 0;
         public int mageTowerZ = 0;
 
-        // Areas ocupadas por construcoes erguidas pelo General
         public List<OccupiedArea> builtStructures = new ArrayList<>();
-
-        // Vida das 5 estruturas principais do reino (Castelo, Quartel, Mina, Fazenda, Carpintaria)
         public List<OccupiedArea> coreStructures = new ArrayList<>();
 
         public Kingdom() {}
@@ -181,6 +178,7 @@ public class KingdomData {
             this.level = 1;
             this.xp = 0;
             this.currentTier = 1;
+            this.wallLevel = 0;
             this.guardsCount = 4;
             this.minersCount = 1;
             this.farmersCount = 1;
@@ -227,7 +225,6 @@ public class KingdomData {
             return new BlockPos(centerX, centerY, centerZ);
         }
 
-        // Posicoes das construcoes secundarias dentro do territorio do reino
         public BlockPos getBarracksPos() {
             int offset = Math.max(22, (sideSize / 2) - 22);
             return new BlockPos(centerX + offset, centerY, centerZ);
@@ -277,14 +274,12 @@ public class KingdomData {
         }
 
         public boolean isAreaOccupied(int minX, int maxX, int minZ, int maxZ) {
-            // 1. Checa contra as 5 construcoes base do reino
             if (intersectsBox(getCenterPos(), 16, minX, maxX, minZ, maxZ)) return true;
             if (intersectsBox(getBarracksPos(), 10, minX, maxX, minZ, maxZ)) return true;
             if (intersectsBox(getMinePos(), 10, minX, maxX, minZ, maxZ)) return true;
             if (intersectsBox(getFarmPos(), 13, minX, maxX, minZ, maxZ)) return true;
             if (intersectsBox(getCarpenterPos(), 10, minX, maxX, minZ, maxZ)) return true;
 
-            // 2. Checa contra construcoes ja colocadas pelo General
             if (builtStructures != null) {
                 for (OccupiedArea area : builtStructures) {
                     if (area.intersects(minX, maxX, minZ, maxZ)) {
@@ -296,21 +291,77 @@ public class KingdomData {
         }
 
         public void registerOccupiedArea(String name, int minX, int maxX, int minZ, int maxZ) {
+            registerOccupiedArea(name, minX, maxX, minZ, maxZ, 1);
+        }
+
+        public void registerOccupiedArea(String name, int minX, int maxX, int minZ, int maxZ, int structLevel) {
             if (builtStructures == null) {
                 builtStructures = new ArrayList<>();
             }
-            int maxHp = computeDefaultStructureHp(name, currentTier);
-            builtStructures.add(new OccupiedArea(name, minX, maxX, minZ, maxZ, centerY, maxHp, false));
+            int lvl = Math.max(1, structLevel);
+            int maxHp = computeDefaultStructureHp(name, lvl);
+            OccupiedArea area = new OccupiedArea(name, minX, maxX, minZ, maxZ, centerY, maxHp, false);
+            area.level = lvl;
+            builtStructures.add(area);
         }
 
-        public static int computeDefaultStructureHp(String name, int tier) {
-            if (name == null) return 220;
+        public OccupiedArea findUpgradableArea(String keyword) {
+            if (keyword == null || keyword.isEmpty()) return null;
+            String key = keyword.toLowerCase();
+            if (coreStructures != null) {
+                for (OccupiedArea area : coreStructures) {
+                    if (!area.destroyed && area.name != null && area.name.toLowerCase().contains(key)) {
+                        return area;
+                    }
+                }
+            }
+            OccupiedArea lowest = null;
+            if (builtStructures != null) {
+                for (OccupiedArea area : builtStructures) {
+                    if (!area.destroyed && area.name != null && area.name.toLowerCase().contains(key)) {
+                        if (lowest == null || area.level < lowest.level) {
+                            lowest = area;
+                        }
+                    }
+                }
+            }
+            return lowest;
+        }
+
+        public int getStructureLevelByName(String keyword) {
+            if (keyword == null || keyword.isEmpty()) return 1;
+            String key = keyword.toLowerCase();
+            int best = 1;
+            if (coreStructures != null) {
+                for (OccupiedArea area : coreStructures) {
+                    if (!area.destroyed && area.name != null && area.name.toLowerCase().contains(key)) {
+                        best = Math.max(best, Math.max(1, area.level));
+                    }
+                }
+            }
+            if (builtStructures != null) {
+                for (OccupiedArea area : builtStructures) {
+                    if (!area.destroyed && area.name != null && area.name.toLowerCase().contains(key)) {
+                        best = Math.max(best, Math.max(1, area.level));
+                    }
+                }
+            }
+            return best;
+        }
+
+        public static int getMaxRecruitLevelForStructure(int structureLevel) {
+            return Math.min(5, Math.max(1, structureLevel) + 1);
+        }
+
+        public static int computeDefaultStructureHp(String name, int structureLevel) {
+            int lvl = Math.max(1, structureLevel);
+            if (name == null) return 180 + (lvl * 120);
             String n = name.toLowerCase();
-            if (n.contains("castelo") || n.contains("castle")) return 400 + (Math.max(1, tier) * 200);
+            if (n.contains("castelo") || n.contains("castle")) return 400 + (lvl * 250);
             if (n.contains("quartel") || n.contains("barracks") || n.contains("igreja")
-                    || n.contains("torre") || n.contains("mago")) return 300;
-            if (n.contains("casa") || n.contains("house")) return 150;
-            return 220;
+                    || n.contains("torre") || n.contains("mago")) return 250 + (lvl * 150);
+            if (n.contains("casa") || n.contains("house")) return 120 + (lvl * 80);
+            return 180 + (lvl * 120);
         }
 
         private static boolean intersectsBox(BlockPos center, int radius, int minX, int maxX, int minZ, int maxZ) {
@@ -321,13 +372,11 @@ public class KingdomData {
             return bMinX <= maxX && bMaxX >= minX && bMinZ <= maxZ && bMaxZ >= minZ;
         }
 
-        // Limite global de cidadaos (Guardas + Mineiros + Fazendeiros + Madeireiros + Clerigos)
         public int getTotalCitizens() {
             return guardsCount + minersCount + farmersCount + lumberjacksCount + clericsCount + magesCount + extraMastersCount;
         }
 
         public int getMaxCitizens() {
-            // Base por Era: Era 1=15, Era 2=20, Era 3=25, Era 4=30, Era 5=35 (+5 por cada house_nv1, +2 se Tempus)
             int deityBonus = (getDeity() == KingdomDeity.TEMPUS) ? 2 : 0;
             return 10 + (currentTier * 5) + bonusCitizens + deityBonus;
         }
@@ -336,26 +385,11 @@ public class KingdomData {
             return getTotalCitizens() < getMaxCitizens();
         }
 
-        // Mantidos por compatibilidade caso alguma tela/comando ainda consulte
-        public int getMaxGuards() {
-            return getMaxCitizens();
-        }
-
-        public int getMaxMiners() {
-            return getMaxCitizens();
-        }
-
-        public int getMaxFarmers() {
-            return getMaxCitizens();
-        }
-
-        public int getMaxLumberjacks() {
-            return getMaxCitizens();
-        }
-
-        public int getMaxClerics() {
-            return getMaxCitizens();
-        }
+        public int getMaxGuards() { return getMaxCitizens(); }
+        public int getMaxMiners() { return getMaxCitizens(); }
+        public int getMaxFarmers() { return getMaxCitizens(); }
+        public int getMaxLumberjacks() { return getMaxCitizens(); }
+        public int getMaxClerics() { return getMaxCitizens(); }
 
         public boolean contains(BlockPos pos) {
             return pos.getX() >= getMinX() && pos.getX() <= getMaxX()

@@ -31,7 +31,7 @@ import java.util.UUID;
 
 public class KingdomEvents {
 
-    private static final int MAX_NATURAL_MONSTERS_PER_KINGDOM = 4;
+    private static final int MAX_NATURAL_MONSTERS_PER_KINGDOM = 12;
     private static final int KINGDOM_SPAWN_BUFFER = 48;
 
     public static void onServerStarting(ServerStartingEvent event) {

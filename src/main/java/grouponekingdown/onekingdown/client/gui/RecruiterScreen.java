@@ -1,7 +1,9 @@
 package grouponekingdown.onekingdown.client.gui;
 
 import grouponekingdown.onekingdown.Onekingdown;
+import grouponekingdown.onekingdown.kingdom.KingdomData;
 import grouponekingdown.onekingdown.network.HireUnitPayload;
+import grouponekingdown.onekingdown.network.UpgradeStructurePayload;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -27,17 +29,31 @@ public class RecruiterScreen extends Screen {
     private final int ores;
     private final int wood;
     private final int food;
+    private final int structureLevel;
+    private final boolean canUpgrade;
+    private final String upgradeLabel;
+    private final int upgradeWood;
+    private final int upgradeStone;
+    private final int upgradeGold;
 
     private String selectedUnitType;
     private int leftPos;
     private int topPos;
 
-    public RecruiterScreen(String recruiterRole, int ores, int wood, int food) {
+    public RecruiterScreen(String recruiterRole, int ores, int wood, int food,
+                           int structureLevel, boolean canUpgrade, String upgradeLabel,
+                           int upgradeWood, int upgradeStone, int upgradeGold) {
         super(Component.literal(getTitleForRole(recruiterRole)));
         this.recruiterRole = recruiterRole;
         this.ores = ores;
         this.wood = wood;
         this.food = food;
+        this.structureLevel = Math.max(1, structureLevel);
+        this.canUpgrade = canUpgrade;
+        this.upgradeLabel = upgradeLabel != null ? upgradeLabel : "";
+        this.upgradeWood = upgradeWood;
+        this.upgradeStone = upgradeStone;
+        this.upgradeGold = upgradeGold;
         this.selectedUnitType = defaultUnitForRole(recruiterRole);
     }
 
@@ -49,6 +65,7 @@ public class RecruiterScreen extends Screen {
             case "CARPENTER" -> "Mestre Carpinteiro";
             case "CLERIC" -> "Mestre Clerigo";
             case "MAGE" -> "Mago Mestre";
+            case "BUILDER" -> "Construtor Real";
             default -> "Contratacao";
         };
     }
@@ -76,7 +93,31 @@ public class RecruiterScreen extends Screen {
         this.clearWidgets();
 
         int contentX = this.leftPos + 20;
-        int contentWidth = GUI_SIZE - 40; // 180px dentro do pergaminho
+        int contentWidth = GUI_SIZE - 40;
+
+        if ("BUILDER".equals(this.recruiterRole)) {
+            int y = this.topPos + 74;
+            String[][] actions = {
+                    {"REPAIR", "Reparar Estruturas Danificadas"},
+                    {"CASTLE", "Evoluir Castelo"},
+                    {"HOUSE", "Evoluir Casa (+5 Cidadaos)"},
+                    {"WALL", "Evoluir Muralha"},
+                    {"WATCHTOWER", "Evoluir Torre de Vigia"},
+                    {"STABLE", "Evoluir Estabulo"}
+            };
+            for (int i = 0; i < actions.length; i++) {
+                final String key = actions[i][0];
+                this.addRenderableWidget(Button.builder(
+                        Component.literal(actions[i][1]),
+                        btn -> {
+                            ClientPacketDistributor.sendToServer(new UpgradeStructurePayload(key));
+                            this.onClose();
+                        }
+                ).bounds(contentX, y + i * 18, contentWidth, 16).build());
+            }
+            return;
+        }
+
         boolean hasTabs = "GUARD".equals(this.recruiterRole)
                 || "CARPENTER".equals(this.recruiterRole)
                 || "MAGE".equals(this.recruiterRole);
@@ -117,7 +158,7 @@ public class RecruiterScreen extends Screen {
             ).bounds(contentX + tabW + 4, this.topPos + 74, tabW, 16).build());
         } else if ("MAGE".equals(this.recruiterRole)) {
             int gap = 2;
-            int tabW = (contentWidth - gap * 3) / 4; // 43 px cada
+            int tabW = (contentWidth - gap * 3) / 4;
             String[] keys = {"MAGE_FIRE", "MAGE_ICE", "MAGE_LIGHTNING", "MAGE_EARTH"};
             String[] labels = {"Fogo", "Gelo", "Elét.", "Terra"};
             for (int i = 0; i < keys.length; i++) {
@@ -133,20 +174,54 @@ public class RecruiterScreen extends Screen {
             }
         }
 
-        // 5 botoes de nivel (Nv. 1 a Nv. 5)
-        int startY = hasTabs ? this.topPos + 94 : this.topPos + 82;
+        boolean isCreative = Minecraft.getInstance().player != null && Minecraft.getInstance().player.isCreative();
+        int maxAllowed = KingdomData.Kingdom.getMaxRecruitLevelForStructure(this.structureLevel);
+
+        int startY = hasTabs ? this.topPos + 92 : this.topPos + 80;
         for (int level = 1; level <= 5; level++) {
             final int lv = level;
-            String label = getLevelLabel(this.selectedUnitType, lv);
-            this.addRenderableWidget(Button.builder(
+            boolean unlocked = isCreative || "BUILDER".equals(this.selectedUnitType)
+                    || "MAGE".equals(this.recruiterRole) || lv <= maxAllowed;
+
+            String label = unlocked
+                    ? getLevelLabel(this.selectedUnitType, lv)
+                    : "§7Nv." + lv + " (Requer Estrutura Nv." + Math.max(1, lv - 1) + ")";
+
+            Button btn = Button.builder(
                     Component.literal(label),
-                    btn -> {
+                    b -> {
                         ClientPacketDistributor.sendToServer(
                                 new HireUnitPayload(this.recruiterRole, this.selectedUnitType, lv)
                         );
                         this.onClose();
                     }
-            ).bounds(contentX, startY + (lv - 1) * 16, contentWidth, 15).build());
+            ).bounds(contentX, startY + (lv - 1) * 16, contentWidth, 15).build();
+            btn.active = unlocked;
+            this.addRenderableWidget(btn);
+        }
+
+        // Botao Evoluir Estrutura no rodape do pergaminho
+        int upgY = startY + 5 * 16 + 3;
+        if (this.canUpgrade) {
+            StringBuilder costText = new StringBuilder();
+            if (upgradeWood > 0) costText.append(upgradeWood).append("M ");
+            if (upgradeStone > 0) costText.append(upgradeStone).append("P ");
+            if (upgradeGold > 0) costText.append(upgradeGold).append("O");
+            String btnText = "§6Evoluir " + upgradeLabel + " (" + costText.toString().trim() + ")";
+            this.addRenderableWidget(Button.builder(
+                    Component.literal(btnText),
+                    b -> {
+                        ClientPacketDistributor.sendToServer(new UpgradeStructurePayload(this.recruiterRole));
+                        this.onClose();
+                    }
+            ).bounds(contentX, upgY, contentWidth, 16).build());
+        } else {
+            Button maxBtn = Button.builder(
+                    Component.literal("§7Estrutura no Nivel Maximo (Nv." + this.structureLevel + ")"),
+                    b -> {}
+            ).bounds(contentX, upgY, contentWidth, 16).build();
+            maxBtn.active = false;
+            this.addRenderableWidget(maxBtn);
         }
     }
 
@@ -254,7 +329,10 @@ public class RecruiterScreen extends Screen {
         gui.blit(TEXTURE, this.leftPos, this.topPos, this.leftPos + GUI_SIZE, this.topPos + GUI_SIZE, 0f, 1f, 0f, 1f);
 
         int centerX = this.leftPos + GUI_SIZE / 2;
-        gui.centeredText(this.font, this.title, centerX, this.topPos + 51, 0xFF3B2410);
+        String headerTitle = "BUILDER".equals(this.recruiterRole)
+                ? this.title.getString()
+                : this.title.getString() + " (Nv." + this.structureLevel + ")";
+        gui.centeredText(this.font, headerTitle, centerX, this.topPos + 51, 0xFF3B2410);
 
         int stone = countClientMatching(RecruiterScreen::isStoneItem);
         String resources = "Mad:" + wood + "  Pedra:" + stone + "  Ferro:" + ores;

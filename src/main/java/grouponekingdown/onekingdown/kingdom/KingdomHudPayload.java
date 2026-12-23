@@ -137,6 +137,11 @@ public record KingdomHudPayload(
                 HireUnitPayload::handleOnServer
         );
         registrar.playToServer(
+                UpgradeStructurePayload.TYPE,
+                UpgradeStructurePayload.STREAM_CODEC,
+                UpgradeStructurePayload::handleOnServer
+        );
+        registrar.playToServer(
                 RequestMapPayload.TYPE,
                 RequestMapPayload.STREAM_CODEC,
                 RequestMapPayload::handleOnServer

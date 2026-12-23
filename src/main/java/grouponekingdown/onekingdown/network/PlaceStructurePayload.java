@@ -128,30 +128,33 @@ public record PlaceStructurePayload(
                 }
             }
 
-            // Aplica descontos de Divindade (Mystra Era 2: -20% obras; Torm Era 2: -25% muralhas)
             double deityDiscount = kingdom.getDeity().getStructureCostMultiplier(tier, structure.perimeterWall);
             int baseWood = structure.getWoodCost(tier);
-            int baseOre = structure.getOreCost(tier);
+            int baseStone = structure.getStoneCost();
+            int baseGold = structure.getGoldCost();
             int woodCost = baseWood > 0 ? Math.max(1, (int) Math.round(baseWood * deityDiscount)) : 0;
-            int oreCost = baseOre > 0 ? Math.max(1, (int) Math.round(baseOre * deityDiscount)) : 0;
+            int stoneCost = baseStone > 0 ? Math.max(1, (int) Math.round(baseStone * deityDiscount)) : 0;
+            int goldCost = baseGold > 0 ? Math.max(1, (int) Math.round(baseGold * deityDiscount)) : 0;
 
             if (!player.isCreative()) {
                 int availWood = KingdomNpcManager.countHybridWood(overworld, player, kingdom);
-                int availOres = KingdomNpcManager.countHybridOres(overworld, player, kingdom);
+                int availStone = KingdomNpcManager.countHybridStone(overworld, player, kingdom);
+                int availGold = KingdomNpcManager.countHybridGold(overworld, player, kingdom);
 
-                if (availWood < woodCost || availOres < oreCost) {
-                    String requiredText = oreCost > 0
-                            ? "§e" + woodCost + " Madeira§c e §b" + oreCost + " Minerios"
-                            : "§e" + woodCost + " Madeira§c";
+                if (availWood < woodCost || availStone < stoneCost || availGold < goldCost) {
+                    StringBuilder req = new StringBuilder();
+                    if (woodCost > 0) req.append("§e").append(woodCost).append(" Mad ");
+                    if (stoneCost > 0) req.append("§7").append(stoneCost).append(" Ped ");
+                    if (goldCost > 0) req.append("§6").append(goldCost).append(" Ouro ");
                     player.sendSystemMessage(Component.literal(
-                            "§c[General] Recursos insuficientes (Era " + tier + ") para §f" + structure.displayName
-                                    + "§c! Necessario: " + requiredText
-                                    + " §7(Disponivel: " + availWood + " Mad / " + availOres + " Min)."
+                            "§c[General] Recursos insuficientes para §f" + structure.displayName
+                                    + "§c! Necessario: " + req.toString().trim()
+                                    + " §7(Disp: " + availWood + " Mad / " + availStone + " Ped / " + availGold + " Ouro)."
                     ));
                     return;
                 }
 
-                if (!KingdomNpcManager.consumeHybridResources(overworld, player, kingdom, woodCost, oreCost)) {
+                if (!KingdomNpcManager.consumeHybridResources(overworld, player, kingdom, woodCost, stoneCost, goldCost)) {
                     player.sendSystemMessage(Component.literal("§c[General] Falha ao descontar os recursos da obra."));
                     return;
                 }
@@ -162,16 +165,16 @@ public record PlaceStructurePayload(
 
             if (started) {
                 if (!structure.perimeterWall) {
-                    kingdom.registerOccupiedArea(structure.displayName, areaMinX, areaMaxX, areaMinZ, areaMaxZ);
-                    manager.saveToDisk();
-                    manager.sendHudSnapshot(overworld, player, kingdom);
+                    kingdom.registerOccupiedArea(structure.displayName, areaMinX, areaMaxX, areaMinZ, areaMaxZ, structure.structureLevel);
+                } else {
+                    kingdom.wallLevel = Math.max(kingdom.wallLevel, structure.structureLevel);
                 }
+                manager.saveToDisk();
+                manager.sendHudSnapshot(overworld, player, kingdom);
 
                 String costTag = player.isCreative()
                         ? "§7(Criativo)"
-                        : (oreCost > 0
-                        ? "§7(-" + woodCost + " Mad, -" + oreCost + " Min)"
-                        : "§7(-" + woodCost + " Mad)");
+                        : "§7(-" + woodCost + " Mad, -" + stoneCost + " Ped" + (goldCost > 0 ? ", -" + goldCost + " Ouro" : "") + ")";
                 player.sendSystemMessage(Component.literal(
                         "§e[General] Construtor Real enviado para erguer §f" + structure.displayName + " " + costTag + "!"
                 ));
