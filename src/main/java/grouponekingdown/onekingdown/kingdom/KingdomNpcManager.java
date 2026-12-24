@@ -1669,12 +1669,25 @@ public class KingdomNpcManager {
             hpAttr.setBaseValue(maxHealth);
             cleric.setHealth((float) maxHealth);
         }
+        var spdAttr = cleric.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (spdAttr != null) {
+            spdAttr.setBaseValue(0.30 + (unitLevel * 0.01));
+        }
+        var rangeAttr = cleric.getAttribute(Attributes.FOLLOW_RANGE);
+        if (rangeAttr != null) {
+            rangeAttr.setBaseValue(48.0);
+        }
+        if (cleric.getNavigation() instanceof net.minecraft.world.entity.ai.navigation.GroundPathNavigation groundNav) {
+            groundNav.setCanOpenDoors(true);
+        }
 
         CompoundTag tag = cleric.getPersistentData();
         tag.putString(TAG_ROLE, ROLE_CLERIC_UNIT);
         tag.putString(TAG_OWNER, kingdom.ownerUuid);
         tag.putBoolean(TAG_PROTECTED, false);
         tag.putInt(TAG_LEVEL, unitLevel);
+        tag.putString(TAG_BASE_NAME, "§dClerigo Nv." + unitLevel);
+        setGuardStatus(cleric, STATUS_IDLE);
 
         level.addFreshEntity(cleric);
     }
@@ -2290,8 +2303,11 @@ public class KingdomNpcManager {
             switch (order) {
                 case "FOLLOW_GENERAL" -> {
                     double distSq = guard.distanceToSqr(general);
-                    if (distSq > 4.0 * 4.0) {
-                        moveNpcStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.20);
+                    if (ROLE_CLERIC_UNIT.equals(role) && distSq > 28.0 * 28.0) {
+                        int ty = findSafeStandingY(overworld, general.getBlockX() + 1, general.getBlockY() - 2, general.getBlockZ() + 1);
+                        guard.teleportTo(general.getBlockX() + 1.5, ty, general.getBlockZ() + 1.5);
+                    } else if (distSq > 4.0 * 4.0) {
+                        moveNpcStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.25);
                     }
                 }
                 case "SURROUND" -> {

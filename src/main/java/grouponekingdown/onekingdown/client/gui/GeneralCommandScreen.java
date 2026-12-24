@@ -99,15 +99,9 @@ public class GeneralCommandScreen extends Screen {
     }
 
     private List<BuildableStructure> getVisibleStructures() {
-        boolean creative = isCreativeMode();
-        int tier = getCurrentTier();
         List<BuildableStructure> visible = new ArrayList<>();
         for (BuildableStructure structure : BuildableStructure.values()) {
-            if (!creative && !structure.isUnlockedFor(tier)) {
-                continue;
-            }
-            if (selectedStructureEra == 0
-                    || (selectedStructureEra == 4 ? structure.requiredTier >= 4 : structure.requiredTier == selectedStructureEra)) {
+            if (selectedStructureEra == 0 || structure.requiredTier == selectedStructureEra) {
                 visible.add(structure);
             }
         }
@@ -174,25 +168,28 @@ public class GeneralCommandScreen extends Screen {
     }
 
     private void initStructuresTab(int contentLeft, int top) {
-        // 5 sub-abas de Era: 60 * 5 + 4 * 4 = 316 px exatos
+        // 6 sub-abas de Era: 50 * 5 + 51 + 5 * 3 = 316 px exatos
         int eraY = top + 60;
-        int gap = 4;
-        int eraW = 60;
-        int[] eraValues = {1, 2, 3, 4, 0};
-        String[] eraLabels = {"Era 1", "Era 2", "Era 3", "Era 4", "Todas"};
+        int gap = 3;
+        int[] eraValues = {1, 2, 3, 4, 5, 0};
+        String[] eraLabels = {"Era 1", "Era 2", "Era 3", "Era 4", "Era 5", "Todas"};
 
+        int curX = contentLeft;
         for (int i = 0; i < eraValues.length; i++) {
             int eraVal = eraValues[i];
+            int eraW = (i == eraValues.length - 1) ? 51 : 50;
             boolean isSel = (eraVal == this.selectedStructureEra);
-            addMedievalButton(contentLeft + i * (eraW + gap), eraY, eraW, 18,
+            addMedievalButton(curX, eraY, eraW, 18,
                     eraLabels[i], null, ButtonStyle.SUB_TAB, isSel, !isSel, () -> {
                         this.selectedStructureEra = eraVal;
                         this.scrollOffset = 0;
                         this.init();
                     });
+            curX += eraW + gap;
         }
 
         int tier = getCurrentTier();
+        boolean creative = isCreativeMode();
         List<BuildableStructure> visibleStructures = getVisibleStructures();
         int maxScroll = getMaxScroll(visibleStructures.size());
         if (scrollOffset > maxScroll) scrollOffset = maxScroll;
@@ -206,27 +203,35 @@ public class GeneralCommandScreen extends Screen {
             BuildableStructure structure = visibleStructures.get(i);
             int rowIndex = i - scrollOffset;
             int rowY = top + 98 + (rowIndex * ROW_HEIGHT);
+            boolean unlocked = creative || structure.isUnlockedFor(tier);
             int woodCost = structure.getWoodCost(tier);
             int stoneCost = structure.getStoneCost();
             int goldCost = structure.getGoldCost();
 
+            String prefix = unlocked ? "◆ " : "✖ ";
             String leftText = (selectedStructureEra == 0)
-                    ? "◆ " + structure.displayName + " (Era " + structure.requiredTier + ")"
-                    : "◆ " + structure.displayName;
-            StringBuilder costSb = new StringBuilder();
-            if (woodCost > 0) costSb.append("Mad ").append(woodCost);
-            if (stoneCost > 0) {
-                if (!costSb.isEmpty()) costSb.append(" · ");
-                costSb.append("Ped ").append(stoneCost);
+                    ? prefix + structure.displayName + " (Era " + structure.requiredTier + ")"
+                    : prefix + structure.displayName;
+
+            String rightText;
+            if (!unlocked) {
+                rightText = "Bloqueada · Requer Era " + structure.requiredTier;
+            } else {
+                StringBuilder costSb = new StringBuilder();
+                if (woodCost > 0) costSb.append("Mad ").append(woodCost);
+                if (stoneCost > 0) {
+                    if (!costSb.isEmpty()) costSb.append(" · ");
+                    costSb.append("Ped ").append(stoneCost);
+                }
+                if (goldCost > 0) {
+                    if (!costSb.isEmpty()) costSb.append(" · ");
+                    costSb.append("Ouro ").append(goldCost);
+                }
+                rightText = costSb + " · " + structure.buildTimeSeconds + "s";
             }
-            if (goldCost > 0) {
-                if (!costSb.isEmpty()) costSb.append(" · ");
-                costSb.append("Ouro ").append(goldCost);
-            }
-            String rightText = costSb + " · " + structure.buildTimeSeconds + "s";
 
             addMedievalButton(contentLeft, rowY, btnWidth, 20, leftText, rightText,
-                    ButtonStyle.ITEM_ROW, false, true, () -> {
+                    ButtonStyle.ITEM_ROW, false, unlocked, () -> {
                         if (structure.perimeterWall) {
                             ClientPacketDistributor.sendToServer(new PlaceStructurePayload(structure.ordinal(), 0, 0, 0, 0));
                         } else {
@@ -478,15 +483,18 @@ public class GeneralCommandScreen extends Screen {
                 drawScaledCenteredText(gui, mb.label, x + w / 2.0f, y + 5.5f, 0.84f, textCol, mb.selected);
             }
             case ITEM_ROW -> {
-                int bg = hovered ? 0xFFE6C68A : 0xFFEEDAB2;
-                int border = hovered ? COL_BORDER_DARK : COL_BORDER_GOLD;
+                int bg = !active ? 0xFFD9C39A : (hovered ? 0xFFE6C68A : 0xFFEEDAB2);
+                int border = !active ? COL_BORDER_GOLD : (hovered ? COL_BORDER_DARK : COL_BORDER_GOLD);
+                int stripe = !active ? COL_INK_MUTED : (hovered ? COL_CRIMSON : COL_GOLD_DARK);
+                int labelCol = !active ? COL_INK_MUTED : COL_INK_TITLE;
+                int rightCol = !active ? COL_CRIMSON : COL_INK_MUTED;
                 gui.fill(x, y, x + w, y + h, bg);
                 gui.outline(x, y, w, h, border);
-                gui.fill(x + 1, y + 1, x + 4, y + h - 1, hovered ? COL_CRIMSON : COL_GOLD_DARK);
+                gui.fill(x + 1, y + 1, x + 4, y + h - 1, stripe);
 
-                drawScaledText(gui, mb.label, x + 8, y + 6.5f, 0.84f, COL_INK_TITLE);
+                drawScaledText(gui, mb.label, x + 8, y + 6.5f, 0.84f, labelCol);
                 if (mb.rightLabel != null && !mb.rightLabel.isEmpty()) {
-                    drawScaledRightText(gui, mb.rightLabel, x + w - 7, y + 6.5f, 0.80f, COL_INK_MUTED);
+                    drawScaledRightText(gui, mb.rightLabel, x + w - 7, y + 6.5f, 0.80f, rightCol);
                 }
             }
             case ACTION_PRIMARY -> {

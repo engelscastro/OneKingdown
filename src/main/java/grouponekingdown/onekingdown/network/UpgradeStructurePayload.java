@@ -100,6 +100,14 @@ public record UpgradeStructurePayload(String targetCategory) implements CustomPa
             }
 
             int tier = Math.max(1, kingdom.currentTier);
+            if (!player.isCreative() && !nextStruct.isUnlockedFor(tier)) {
+                player.sendSystemMessage(Component.literal(
+                        "§c[Construtor] Evoluir para §f" + nextStruct.displayName
+                                + "§c exige a §eEra " + nextStruct.requiredTier
+                                + "§c (seu reino esta na Era " + tier + ")."
+                ));
+                return;
+            }
             double discount = kingdom.getDeity().getStructureCostMultiplier(tier, false);
             int woodCost = nextStruct.getUpgradeWoodCost(currentStruct);
             int stoneCost = nextStruct.getUpgradeStoneCost(currentStruct);
@@ -193,6 +201,14 @@ public record UpgradeStructurePayload(String targetCategory) implements CustomPa
         }
 
         int tier = Math.max(1, kingdom.currentTier);
+        if (!player.isCreative() && !nextStruct.isUnlockedFor(tier)) {
+            player.sendSystemMessage(Component.literal(
+                    "§c[Construtor] Evoluir para §f" + nextStruct.displayName
+                            + "§c exige a §eEra " + nextStruct.requiredTier
+                            + "§c (seu reino esta na Era " + tier + ")."
+            ));
+            return;
+        }
         double discount = kingdom.getDeity().getStructureCostMultiplier(tier, true);
         int woodCost = nextStruct.getUpgradeWoodCost(currentStruct);
         int stoneCost = nextStruct.getUpgradeStoneCost(currentStruct);

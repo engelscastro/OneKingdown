@@ -98,9 +98,10 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
   * Modelo Blockbench convertido para a API 26.3 (`32x32`, `textures/entity/tapete_voador.png`), com flutuação contínua e ondulação do tecido em `setupAnim`.
   * Voo livre 3D (`Mob implements PlayerRideable`) guiado pelo *pitch/yaw* da câmera (W/S/A/D), partículas `END_ROD` em movimento, imunidade a dano de queda e **pouso suave automático ao ejetar no `Shift`**.
 
-* **Progressão em Tiers (Tier 1 a Tier 5) e Upgrades Progressivos (`ProgressiveStructureBuilder` + `CastleStructureBuilder`):**
+* **Progressão em Tiers (Tier 1 a Tier 5), Trava por Era e Upgrades Progressivos (`BuildableStructure` + `ProgressiveStructureBuilder` + `CastleStructureBuilder`):**
 
   * Evolução de nível do reino (a cada 10 níveis sobe 1 Tier) e evolução individual das estruturas principais pelos Mestres (Quartel, Mina, Fazenda, Carpintaria e Igreja).
+  * **Trava Estrita por Era (`BuildableStructure.requiredTier` + `PlaceStructurePayload` + `UpgradeStructurePayload`):** Todas as estruturas exigem a Era correspondente ao seu nível (`Nv.1 → Era 1`, `Nv.2 → Era 2`, `Nv.3 → Era 3`, `Nv.4 → Era 4`, `Nv.5 → Era 5`), validada tanto na invocação pelo General quanto nos upgrades pelos Mestres e na evolução da Muralha (liberado no Modo Criativo).
   * **Orientação Unificada (`getNativeFront`):** `BARRACKS_NV1..3`, `MINA_NV1..3`, `FARM_NV1..3`, `CARPENTER_NV1..3`, `HOUSE_NV1..2`, `IGREJA_NV1..2` e `TORRE_MAGO` usam `Direction.NORTH` como frente nativa tanto no `ProgressiveStructureBuilder` quanto no holograma 3D do `StructurePlacementManager`, evitando estruturas de costas nos upgrades.
   * **Alinhamento Vertical da Mina (`startConstructionInternal` + `tryPlaceMineNbt`):** `ProgressiveStructureBuilder` calcula `placeY` com a mesma fórmula exata de `CastleStructureBuilder.tryPlaceMineNbt` (`center.getY() + above - size.getY() + 1`), eliminando sobreposição vertical na Mina Nv. 3.
   * **Baú Frontal Fixado no Chão (`placeFrontChest`):** Posiciona o baú exatamente em `pos.getY()` (nível do chão do reino), garantindo piso sólido abaixo e ar acima — impedindo baús flutuantes em estruturas maiores.
@@ -116,8 +117,14 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
   * **Mina / Mine (Oeste — Subterrânea):** Carrega `mina_nv1.nbt` (Nv. 1), `mina_nv2.nbt` (Nv. 2) e `mina_nv3.nbt` (Nv. 3) rotacionadas em `CLOCKWISE_90` (entrada voltada para o Leste / Castelo). Enterrada automaticamente (`tryPlaceMineNbt`), preservando o terreno natural ao redor, convertendo `GRAVEL` em `STONE` e removendo baús internos (`removeChestsInArea`), deixando apenas um **baú único de coleta** na frente da entrada (`getMineFrontChestPos`). O **Mestre da Mina** (`MASTER_MINE`, `ROLE_MINE_MASTER`) fica no chão ao lado da entrada (`getMineMasterPos`), enquanto os **Mineiros** permanecem dentro do subsolo (`findSafeMineInteriorPos`).
   * **Fazenda / Farm (Norte):** Abriga o **Mestre da Fazenda** (`MASTER_FARM`, `ROLE_FARM_MASTER` — recruta Fazendeiros e produz trigo, pão, carne, batata assada, maçã e maçã dourada conforme o nível).
   * **Carpintaria / Carpenter (Sul):** Abriga o **Mestre Carpinteiro** (`MASTER_CARPENTER`, `ROLE_CARPENTER_MASTER` — abre a `RecruiterScreen` com abas **Madeireiro** e **Construtor**), o **Construtor Real** (`ROLE_BUILDER_UNIT`) e os **Madeireiros** (`ROLE_LUMBERJACK_UNIT`).
-  * **Igreja (`igreja_nv1.nbt` / `igreja_nv2.nbt` — Construível pelo General):** Ao concluir a obra (`ProgressiveStructureBuilder.onJobCompleted`), o reino ativa `hasChurch = true`, registra a posição interna segura (`findSafeChurchInteriorPos`) e invoca o **Mestre Clérigo** (`MASTER_CLERIC`, `ROLE_CLERIC_MASTER`), liberando o recrutamento de **Clérigos** (`KINGDOM_CLERIC`, `ROLE_CLERIC_UNIT`) que curam o General e qualquer NPC ferido do próprio reino (com Regeneração a partir do Nv. 3) e obedecem às ordens táticas quando livres.
+  * **Igreja (`igreja_nv1.nbt` / `igreja_nv2.nbt` — Construível pelo General):** Ao concluir a obra (`ProgressiveStructureBuilder.onJobCompleted`), o reino ativa `hasChurch = true`, registra a posição interna segura (`findSafeChurchInteriorPos`) e invoca o **Mestre Clérigo** (`MASTER_CLERIC`, `ROLE_CLERIC_MASTER`), liberando o recrutamento de **Clérigos** (`KINGDOM_CLERIC`, `ROLE_CLERIC_UNIT`) que curam o General e qualquer NPC ferido do próprio reino (com Regeneração a partir do Nv. 3).
   * **Torre do Mago (`torre_mago_nv3.nbt` — Construível na Era 3):** Ao concluir a obra, ativa `hasMageTower = true`, registra a posição interna (`setMageTowerPos`) e invoca o **Mago Mestre** (`MASTER_MAGE`, `ROLE_MAGE_MASTER`).
+
+* **Navegação Aprimorada dos Clérigos (`KingdomNpcEntity` + `KingdomNpcManager`):**
+
+  * `KingdomNpcEntity` possui `FloatGoal`, `OpenDoorGoal`, `GroundPathNavigation.setCanOpenDoors(true)`, `MOVEMENT_SPEED = 0.30` e `FOLLOW_RANGE = 48.0`, permitindo que Clérigos abram as portas da Igreja e acompanhem ordens de longa distância sem travar.
+  * Em `spawnLeveledClericAt`, os Clérigos recebem velocidade escalonada por nível (`0.30 + unitLevel * 0.01`), `FOLLOW_RANGE = 48.0`, `TAG_BASE_NAME` e status inicial `[Ocioso]`.
+  * Na ordem `FOLLOW_GENERAL`, se um Clérigo ficar preso a mais de `28` blocos do General, ele é teleportado com segurança para perto do General.
 
 * **Depósito Exclusivo em Baús (`KingdomNpcManager.depositNear` + `tryInsertIntoChest`):**
 
@@ -166,7 +173,7 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
 
   * **Configuração de Sala (`RoomSetupScreen`):** Seleção de quantidade de reinos (1–5), papel (`Host`/`NPC`/`Player`), **Divindade** com resumo do poder da Era 1, cor da bandeira, mapa Aberto/Fechado e tamanho do mapa.
   * **Pergaminho Real do General (`[G]` — `GeneralCommandScreen`):** Interface 100% customizada em estilo RPG medieval (rolos de madeira com ponteiras douradas, folha de pergaminho, botões próprios sem visual cinza padrão do Minecraft e tinta preto-carvão sem sombra borrada). Possui 3 abas:
-    * **Estruturas:** Filtradas por sub-abas de Era (`Era 1 | Era 2 | Era 3 | Era 4 | Todas`) com rolagem.
+    * **Estruturas:** Filtradas por 6 sub-abas de Era (`Era 1 | Era 2 | Era 3 | Era 4 | Era 5 | Todas`) com rolagem; estruturas de Eras futuras aparecem como **`✖ Bloqueada · Requer Era X`** com botão desabilitado no Sobrevivência.
     * **Tropas:** Comandos individuais por tipo de combatente (`Guardas | Clérigos | Magos | Herói | Todos`) + seletor de quantidade, enviando `TroopCommandPayload(order, groupSize, targetType)`.
     * **Divindade:** Exibe nome, domínio, Era atual, Herói consagrado, cartões das Eras 1–4 (`[ATIVA]` / `[Bloqueada]`) e botões rápidos **`Ativar Poder (Era 4)`** e **`Chamar Herói`**.
   * **Minimapa (`KingdomMinimapOverlay`):** Inicia em modo **zoom out (`0.25x`)** para visão ampla do território, alternável ciclicamente via tecla **`[Z]`** (`0.25x`, `0.5x`, `1x`, `2x`), além de `[M]` (ocultar) e `[J]` (tela cheia).
@@ -211,21 +218,23 @@ O **OneKingdown** é um mod de gerenciamento procedural de reinos para **Minecra
     * Sons customizados são registrados via `DeferredRegister.create(Registries.SOUND_EVENT, Onekingdown.MODID)` com `SoundEvent.createVariableRangeEvent(id)` e reproduzidos no cliente via `SimpleSoundInstance.forMusic(...)` / `SimpleSoundInstance.forUI(...)`.
  6. **PersistentData (`CompoundTag`):**
     * Métodos como `getString(...)`, `getInt(...)`, `getLong(...)`, `getDouble(...)`, `getList(...)`, `getCompound(...)` e `getBoolean(...)` retornam `Optional` no 26.3.
- 7. **Permissões de Comandos (`Commands`):**
+ 7. **Navegação (`GroundPathNavigation`):**
+    * `setCanPassDoors(boolean)` foi removido no 26.3; utilize apenas `nav.setCanOpenDoors(true)` junto de `OpenDoorGoal`.
+ 8. **Permissões de Comandos (`Commands`):**
     * `source.hasPermission(2)` foi removido. Use `Commands.hasPermission(Commands.LEVEL_GAMEMASTERS)`.
- 8. **Barra de Chefe (`ServerBossEvent`):**
+ 9. **Barra de Chefe (`ServerBossEvent`):**
     * O construtor exige um `UUID` como primeiro parâmetro:
 
       ```java
       new ServerBossEvent(UUID.randomUUID(), Component.literal("..."), BossEvent.BossBarColor.RED, BossEvent.BossBarOverlay.PROGRESS);
       ```
- 9. **Estruturas NBT (`StructureTemplateManager`):**
+10. **Estruturas NBT (`StructureTemplateManager`):**
     * Caminho padrão no datapack no **singular**: `src/main/resources/data/onekingdown/structure/<nome>.nbt`.
     * Apenas letras minúsculas, números, `_` e `-`.
-10. **Renderização de HUD e Telas (`GuiGraphicsExtractor`):**
+11. **Renderização de HUD e Telas (`GuiGraphicsExtractor`):**
     * `RenderGuiEvent.Post` e `Screen.extractRenderState` recebem `GuiGraphicsExtractor`, e não `GuiGraphics`.
     * Métodos confirmados: `pose().pushMatrix()`, `fill(...)`, `outline(...)`, `horizontalLine(...)`, `text(font, text, x, y, color, shadow)`, `centeredText(...)`, `blit(...)`.
-11. **Teclas de Atalho (`KeyMapping`):**
+12. **Teclas de Atalho (`KeyMapping`):**
     * Construtor validado: `new KeyMapping(String name, int keyCode, KeyMapping.Category category)`.
     * Códigos de tecla vêm de `com.mojang.blaze3d.platform.InputConstants` (ex.: `InputConstants.KEY_H`). **Não importe `org.lwjgl.glfw.GLFW`**.
 
@@ -261,7 +270,7 @@ OneKingdown/
         │   │   │   └── WorldMapCache.java          # Cache do mapa do mundo para minimapa
         │   │   ├── gui/
         │   │   │   ├── RoomSetupScreen.java        # GUI inicial da sala (Papel, Divindade, Bandeira, Mapa)
-        │   │   │   ├── GeneralCommandScreen.java   # Pergaminho medieval [G] (Estruturas por Era, Tropas/Magos, Divindade)
+        │   │   │   ├── GeneralCommandScreen.java   # Pergaminho medieval [G] (6 abas Era 1..5/Todas com trava visual, Tropas, Divindade)
         │   │   │   ├── GeneralCommandOverlay.java  # Overlay e tecla de atalho do General
         │   │   │   ├── KingdomMinimapOverlay.java  # Minimapa (inicia em zoom out 0.25x, alterna via [Z])
         │   │   │   ├── KingDialogueOverlay.java    # Pergaminho não-bloqueante do Rei
@@ -284,20 +293,21 @@ OneKingdown/
         │   │   ├── ConfirmRoomSetupPayload.java    # Envio da configuração da sala (inclui deityOrdinals)
         │   │   ├── JoinRoomCodePayload.java        # Entrada em sala via código
         │   │   ├── KingDialoguePayload.java        # Diálogos do Rei (normal, comando, alerta)
-        │   │   ├── PlaceStructurePayload.java      # Sobreposição, descontos de Divindade, obra e +5 de house_nv1
+        │   │   ├── PlaceStructurePayload.java      # Validação de Era, sobreposição, descontos de Divindade e obra
+        │   │   ├── UpgradeStructurePayload.java    # Evolução de estruturas/muralhas com validação de Era (isUnlockedFor)
         │   │   ├── TroopCommandPayload.java        # Ordens individuais (order, groupSize, targetType) + DEITY_POWER/CALL_HERO
         │   │   ├── OpenRecruiterPayload.java       # Abertura da RecruiterScreen com saldo do jogador
         │   │   └── HireUnitPayload.java            # Envio de contratação/evolução de unidades
         │   ├── npc/
         │   │   ├── ModEntities.java                # Registro de entidades (Guard, Rei, Mestres, Clérigo, 4 Magos, Invasões, Tapete, 5 Heróis)
         │   │   ├── KingdomGuardEntity.java         # IA melee/ranged dos Guardas Reais
-        │   │   ├── KingdomNpcEntity.java           # Entidade humanoide do Rei, Mestres e Clérigo
+        │   │   ├── KingdomNpcEntity.java           # Entidade humanoide do Rei, Mestres e Clérigo (OpenDoorGoal, FloatGoal, FOLLOW_RANGE 48)
         │   │   ├── KingdomMageEntity.java          # IA elemental à distância (Fogo, Gelo, Elétrico, Terra)
         │   │   ├── DeityHeroEntity.java            # Entidade dos 5 Heróis (habilidades automáticas em combate)
         │   │   ├── TapeteVoadorEntity.java         # Montaria voadora 3D com pouso automático no Shift
         │   │   └── OrcInvasionMob.java             # Classe base com IA e atributos dos mobs das invasões
         │   ├── structure/
-        │   │   ├── BuildableStructure.java         # Catálogo (enum) incluindo TORRE_MAGO (Era 3), IGREJA_NV1/2, TORRE_VIGIA_NV2 e MINA_NV1..3
+        │   │   ├── BuildableStructure.java         # Catálogo (enum) com requiredTier alinhado ao structureLevel (Nv.1..5 → Era 1..5)
         │   │   ├── ProgressiveStructureBuilder.java# Construção camada a camada, placeFrontChest no chão, preservação de baús sem loot vanilla e luz 3D
         │   │   └── StructureHealthManager.java     # Vida das estruturas, getClosestSolidBlock, dano real na parede e reparo
         │   ├── kingdom/
@@ -306,7 +316,7 @@ OneKingdown/
         │   │   ├── KingdomData.java                # Modelo de dados, slotDeities, deityOrdinal, hasMageTower, OccupiedArea e limite global
         │   │   ├── KingdomManager.java             # Busca sem chunks, altura adaptativa, evolução NPC, guerra, áudio, ranking e HUD (ChestBlockEntity + Pedregulho - Carvão)
         │   │   ├── NpcKingdomWarManager.java       # Guerra entre reinos NPC/jogador, ataque corpo-a-corpo real e defesa ativa
-        │   │   ├── KingdomNpcManager.java          # NPCs, depositNear exclusivo para ChestBlockEntity (raio ±8), faceEntityToward, reconciliação segura e ordens individuais
+        │   │   ├── KingdomNpcManager.java          # NPCs, depositNear exclusivo para ChestBlockEntity (raio ±8), navegação/resgate de Clérigos e ordens individuais
         │   │   ├── CastleStructureBuilder.java     # Terraplanagem, minas subterrâneas (mina_nv1..3), baú frontal limpo na criação (tier > 1) e bloqueio de loot tables
         │   │   ├── KingdomEvents.java              # Spawn cap, proteção NPC, morte de Herói/cidadãos e comandos /reino
         │   │   ├── KingdomHudPayload.java          # Registro de payloads e pacote da HUD (15 campos + List<RankingEntry>)
@@ -421,7 +431,7 @@ OneKingdown/
   * `onLivingIncomingDamage` → `DeityPowerManager.onCombatIncomingDamage(event)` (Kelemvor Era 1 e Silvanus Era 3).
   * `onLivingDeath` → `DeityPowerManager.onMonsterKilled(...)` (Kelemvor Eras 2–3) e `DeityPowerManager.onHeroDied(...)` (contagem de 90s para renascimento do Herói).
 * **Ganchos Econômicos e de Obra:**
-  * `PlaceStructurePayload` aplica `getStructureCostMultiplier(...)` (Mystra Era 2 e Torm Era 2).
+  * `PlaceStructurePayload` e `UpgradeStructurePayload` validam `isUnlockedFor(tier)` e aplicam `getStructureCostMultiplier(...)` (Mystra Era 2 e Torm Era 2).
   * `ProgressiveStructureBuilder.startConstruction` aplica `getBuilderSpeedMultiplier(...)` (Mystra Era 1).
   * `KingdomNpcManager.payLeveledUnitCost` aplica `getRecruitCostMultiplier(...)` (Tempus Era 1 no Quartel) e `produceKingdomResources` aplica os bônus de Silvanus e Tempus.
 * **Comandos `/reino`:**
@@ -429,7 +439,7 @@ OneKingdown/
 
 ### 5.4. Sistema de NPCs, Tropas Individuais, Magos, Guerra NPC e Construções
 
-* **Ordens Individuais (`TroopCommandPayload` + `KingdomNpcManager`):** O General escolhe o alvo (`GUARD`, `CLERIC`, `MAGE`, `HERO` ou `ALL`) e a quantidade no menu `[G]`. `matchesTargetFilter` filtra apenas o grupo selecionado, e `tickClericHealing` retorna `boolean` para que Clérigos sigam suas ordens táticas quando não houver aliados feridos por perto.
+* **Ordens Individuais (`TroopCommandPayload` + `KingdomNpcManager`):** O General escolhe o alvo (`GUARD`, `CLERIC`, `MAGE`, `HERO` ou `ALL`) e a quantidade no menu `[G]`. `matchesTargetFilter` filtra apenas o grupo selecionado, `KingdomNpcEntity` garante abertura de portas (`OpenDoorGoal`) e alcance de pathfinding (`FOLLOW_RANGE = 48.0`), e `tickClericHealing` retorna `boolean` para que Clérigos sigam suas ordens táticas (com teleporte de resgate se ficarem a > 28 blocos em `FOLLOW_GENERAL`).
 * **Depósito Seguro de Produção (`KingdomNpcManager.depositNear`):** Prioriza o baú frontal exato (`tryInsertIntoChest`) e faz fallback em raio `±8` filtrando apenas `ChestBlockEntity`, evitando desvios para fornalhas ou barris internos dos schematics.
 * **Evolução e Guerra NPC (`KingdomManager` + `NpcKingdomWarManager`):** Reinos NPC ganham XP, sobem de Era, recrutam guardas, reparam estruturas e enviam esquadrões de guerra entre si e contra o jogador. `rallyKingdomDefenders` garante que os guardas do reino atacado reajam imediatamente aos invasores.
 * **Dano Corpo-a-Corpo Real em Estruturas (`StructureHealthManager.getClosestSolidBlock`):** Tanto `NpcKingdomWarManager` quanto `InvasionManager` buscam o bloco sólido real mais próximo dentro da `OccupiedArea` (`dy = 1..3`) e exigem `distToWall <= 2.4` antes de executar o golpe, garantindo que tropas encostem fisicamente na parede (com som e partículas no bloco atingido).
