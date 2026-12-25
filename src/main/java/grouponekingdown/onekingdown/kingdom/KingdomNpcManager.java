@@ -50,6 +50,9 @@ public class KingdomNpcManager {
     public static final String TAG_BASE_NAME = "onekingdown_base_name";
     public static final String TAG_HEAL_COOLDOWN = "onekingdown_heal_cd";
     public static final String TAG_EXTRA_MASTER = "onekingdown_extra_master";
+    public static final String TAG_HOME_X = "onekingdown_home_x";
+    public static final String TAG_HOME_Y = "onekingdown_home_y";
+    public static final String TAG_HOME_Z = "onekingdown_home_z";
 
     public static final String STATUS_IDLE = "IDLE";
     public static final String STATUS_GUARDING = "GUARDING";
@@ -71,6 +74,98 @@ public class KingdomNpcManager {
     public static final String ROLE_CLERIC_UNIT = "CLERIC_UNIT";
     public static final String ROLE_MAGE_UNIT = "MAGE_UNIT";
     public static final String ROLE_WORKER_UNIT = "WORKER_UNIT";
+
+    private static final java.util.Map<java.util.UUID, BlockPos> LAST_INTERACTED_NPC_POS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<java.util.UUID, Boolean> LAST_INTERACTED_NPC_IS_EXTRA =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    public static BlockPos getLastInteractedNpcPos(java.util.UUID playerUuid) {
+        return LAST_INTERACTED_NPC_POS.get(playerUuid);
+    }
+
+    private static boolean matchesStructureKeyword(String areaName, String keyword) {
+        if (areaName == null || keyword == null || keyword.isEmpty()) return false;
+        String lower = areaName.toLowerCase();
+        String key = keyword.toLowerCase();
+        if (lower.contains(key)) return true;
+        if ("fazenda".equals(key)) {
+            return lower.contains("plantação") || lower.contains("plantacao") || lower.contains("farm");
+        }
+        if ("estábulo".equals(key)) {
+            return lower.contains("estabulo");
+        }
+        return false;
+    }
+
+    public static KingdomData.OccupiedArea findNearestStructureByKeyword(KingdomData.Kingdom kingdom, String keyword, BlockPos refPos) {
+        if (keyword == null || keyword.isEmpty() || refPos == null) return null;
+        KingdomData.OccupiedArea best = null;
+        double bestDistSq = Double.MAX_VALUE;
+        for (KingdomData.OccupiedArea candidate : StructureHealthManager.getAllStructures(kingdom)) {
+            if (candidate.destroyed || !matchesStructureKeyword(candidate.name, keyword)) continue;
+            double dSq = StructureHealthManager.distanceSqToArea(candidate, refPos.getX(), refPos.getZ());
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    private static void setNpcHomePos(Entity npc, BlockPos home) {
+        if (home == null) return;
+        CompoundTag tag = npc.getPersistentData();
+        tag.putInt(TAG_HOME_X, home.getX());
+        tag.putInt(TAG_HOME_Y, home.getY());
+        tag.putInt(TAG_HOME_Z, home.getZ());
+    }
+
+    private static BlockPos getNpcHomePos(Entity npc, BlockPos fallback) {
+        CompoundTag tag = npc.getPersistentData();
+        if (tag.contains(TAG_HOME_X) && tag.contains(TAG_HOME_Y) && tag.contains(TAG_HOME_Z)) {
+            return new BlockPos(
+                    tag.getInt(TAG_HOME_X).orElse(fallback.getX()),
+                    tag.getInt(TAG_HOME_Y).orElse(fallback.getY()),
+                    tag.getInt(TAG_HOME_Z).orElse(fallback.getZ())
+            );
+        }
+        return fallback;
+    }
+
+    private static BlockPos resolveStructureCenterForPlayer(KingdomData.Kingdom kingdom, ServerPlayer player,
+                                                            String keyword, BlockPos defaultCenter) {
+        BlockPos refPos = LAST_INTERACTED_NPC_POS.getOrDefault(player.getUUID(), player.blockPosition());
+        boolean isExtra = LAST_INTERACTED_NPC_IS_EXTRA.getOrDefault(player.getUUID(), false);
+
+        if (isExtra) {
+            KingdomData.OccupiedArea bestExtra = null;
+            double bestDistSq = Double.MAX_VALUE;
+            for (KingdomData.OccupiedArea candidate : StructureHealthManager.getAllStructures(kingdom)) {
+                if (candidate.destroyed || candidate.coreStructure || !matchesStructureKeyword(candidate.name, keyword)) {
+                    continue;
+                }
+                double dSq = StructureHealthManager.distanceSqToArea(candidate, refPos.getX(), refPos.getZ());
+                if (dSq < bestDistSq) {
+                    bestDistSq = dSq;
+                    bestExtra = candidate;
+                }
+            }
+            if (bestExtra != null) {
+                return new BlockPos(bestExtra.getCenterX(),
+                        bestExtra.baseY > 0 ? bestExtra.baseY : kingdom.centerY,
+                        bestExtra.getCenterZ());
+            }
+            // Fallback garantido: nasce ao lado do proprio Mestre extra, nunca na estrutura nativa
+            return new BlockPos(refPos.getX(), kingdom.centerY, refPos.getZ());
+        }
+
+        KingdomData.OccupiedArea area = findNearestStructureByKeyword(kingdom, keyword, refPos);
+        if (area != null && !area.coreStructure) {
+            return new BlockPos(area.getCenterX(), area.baseY > 0 ? area.baseY : kingdom.centerY, area.getCenterZ());
+        }
+        return defaultCenter;
+    }
 
     private static boolean isCombatantRole(String role) {
         return ROLE_GUARD_UNIT.equals(role)
@@ -228,6 +323,30 @@ public class KingdomNpcManager {
         }
 
         return new BlockPos(kingdom.centerX, baseY + 1, kingdom.centerZ + 2);
+    }
+
+    private static BlockPos findSafeKingPos(ServerLevel level, KingdomData.Kingdom kingdom) {
+        int baseY = kingdom.centerY;
+        int[][] offsets = {
+                {0, -1}, {0, 0}, {0, 1}, {0, 2},
+                {1, -1}, {-1, -1}, {1, 0}, {-1, 0}, {1, 1}, {-1, 1}
+        };
+        for (int[] off : offsets) {
+            BlockPos spot = tryGroundSpot(level, kingdom.centerX + off[0], baseY, kingdom.centerZ + off[1], false);
+            if (spot != null) {
+                return spot;
+            }
+        }
+        return findSafeCastleGroundPos(level, kingdom, kingdom.centerX, kingdom.centerZ + 1, 0);
+    }
+
+    private static double getExactStandingY(ServerLevel level, BlockPos feetPos) {
+        BlockPos floor = feetPos.below();
+        var shape = level.getBlockState(floor).getCollisionShape(level, floor);
+        if (!shape.isEmpty()) {
+            return floor.getY() + shape.max(net.minecraft.core.Direction.Axis.Y);
+        }
+        return feetPos.getY();
     }
 
     private static BlockPos tryGroundSpot(ServerLevel level, int x, int baseY, int z, boolean requireOpenSky) {
@@ -434,13 +553,16 @@ public class KingdomNpcManager {
     }
 
     private static BlockPos findSafeMineInteriorPos(ServerLevel level, KingdomData.Kingdom kingdom, int salt) {
-        BlockPos minePos = kingdom.getMinePos();
-        int minY = Math.max(level.getMinY() + 2, minePos.getY() - 18);
-        int maxY = minePos.getY() - 2;
+        return findSafeMineInteriorPos(level, kingdom.getMinePos(), salt);
+    }
+
+    private static BlockPos findSafeMineInteriorPos(ServerLevel level, BlockPos minePos, int salt) {
+        int minY = Math.max(level.getMinY() + 2, minePos.getY() - 20);
+        int maxY = minePos.getY() + 1;
 
         List<BlockPos> candidates = new java.util.ArrayList<>();
-        for (int dx = -6; dx <= 4; dx++) {
-            for (int dz = -6; dz <= 6; dz++) {
+        for (int dx = -8; dx <= 8; dx++) {
+            for (int dz = -8; dz <= 8; dz++) {
                 int x = minePos.getX() + dx;
                 int z = minePos.getZ() + dz;
                 level.getChunk(x >> 4, z >> 4);
@@ -464,7 +586,7 @@ public class KingdomNpcManager {
                     if (!validFloor || !feetFree || !headFree) continue;
 
                     boolean hasCeiling = false;
-                    for (int cy = y + 2; cy <= minePos.getY(); cy++) {
+                    for (int cy = y + 2; cy <= minePos.getY() + 8; cy++) {
                         BlockPos ceilPos = new BlockPos(x, cy, z);
                         if (!level.getBlockState(ceilPos).getCollisionShape(level, ceilPos).isEmpty()) {
                             hasCeiling = true;
@@ -482,8 +604,7 @@ public class KingdomNpcManager {
             return candidates.get(Math.floorMod(salt, candidates.size()));
         }
 
-        int fallbackY = findSafeStandingY(level, minePos.getX(), minePos.getY(), minePos.getZ());
-        return new BlockPos(minePos.getX(), fallbackY, minePos.getZ());
+        return new BlockPos(minePos.getX(), minePos.getY() + 1, minePos.getZ());
     }
 
     public static boolean areAllKingdomChunksLoaded(ServerLevel level, KingdomData.Kingdom kingdom) {
@@ -604,7 +725,8 @@ public class KingdomNpcManager {
         int currentClerics = 0;
         int currentMages = 0;
 
-        int kingY = findSafeStandingY(level, kingdom.centerX, kingdom.centerY, kingdom.centerZ - 1);
+        BlockPos kingPos = findSafeKingPos(level, kingdom);
+        double kingExactY = getExactStandingY(level, kingPos);
         BlockPos guardLeaderPos = getGuardLeaderPos(level, kingdom);
         int guardLeaderY = guardLeaderPos.getY();
         BlockPos mineMasterPos = getMineMasterPos(level, kingdom);
@@ -651,7 +773,7 @@ public class KingdomNpcManager {
                         continue;
                     }
                     hasKing = true;
-                    e.teleportTo(kingdom.centerX + 0.5, kingY, kingdom.centerZ - 1.0);
+                    e.teleportTo(kingPos.getX() + 0.5, kingExactY, kingPos.getZ() + 0.5);
                     applyNpcFacing(e, 0.0f);
                     if (e instanceof Mob kingMob) {
                         DeityPowerManager.applyUnitDeityBonuses(level, kingdom, kingMob, ROLE_KING);
@@ -756,8 +878,9 @@ public class KingdomNpcManager {
                         continue;
                     }
                     e.getPersistentData().putBoolean(TAG_PROTECTED, false);
-                    if (e.getY() >= kingdom.getMinePos().getY()) {
-                        BlockPos insidePos = findSafeMineInteriorPos(level, kingdom, currentMiners);
+                    BlockPos minerHome = getNpcHomePos(e, kingdom.getMinePos());
+                    if (e.getY() >= minerHome.getY()) {
+                        BlockPos insidePos = findSafeMineInteriorPos(level, minerHome, currentMiners);
                         e.teleportTo(insidePos.getX() + 0.5, insidePos.getY(), insidePos.getZ() + 0.5);
                     }
                     currentMiners++;
@@ -828,7 +951,7 @@ public class KingdomNpcManager {
 
         if (!hasKing) {
             spawnStationaryNpc(level, kingdom, ROLE_KING, "§6§lRei de " + kingdom.ownerName,
-                    kingdom.centerX + 0.5, kingY, kingdom.centerZ - 1.0, false, 0.0f);
+                    kingPos.getX() + 0.5, kingExactY, kingPos.getZ() + 0.5, false, 0.0f);
         }
 
         if (!hasGuardLeader) {
@@ -1124,6 +1247,9 @@ public class KingdomNpcManager {
         KingdomData.Kingdom kingdom = kingdomOpt.get();
 
         faceEntityToward(target, player);
+        LAST_INTERACTED_NPC_POS.put(player.getUUID(), target.blockPosition());
+        LAST_INTERACTED_NPC_IS_EXTRA.put(player.getUUID(),
+                target.getPersistentData().getBoolean(TAG_EXTRA_MASTER).orElse(false));
 
         ItemStack held = player.getMainHandItem();
 
@@ -1368,7 +1494,10 @@ public class KingdomNpcManager {
             default -> "";
         };
 
-        int structLevel = keyword.isEmpty() ? 1 : kingdom.getStructureLevelByName(keyword);
+        BlockPos refPos = LAST_INTERACTED_NPC_POS.getOrDefault(player.getUUID(), player.blockPosition());
+        KingdomData.OccupiedArea nearestArea = keyword.isEmpty() ? null : findNearestStructureByKeyword(kingdom, keyword, refPos);
+        int structLevel = nearestArea != null ? Math.max(1, nearestArea.level)
+                : (keyword.isEmpty() ? 1 : kingdom.getStructureLevelByName(keyword));
         BuildableStructure current = keyword.isEmpty() ? null : BuildableStructure.forCategoryAndLevel(recruiterRole, structLevel);
         BuildableStructure next = current != null ? current.getNextLevel() : null;
 
@@ -1390,10 +1519,66 @@ public class KingdomNpcManager {
         ));
     }
 
+    private static int countAliveStructuresByKeyword(KingdomData.Kingdom kingdom, String keyword) {
+        if (keyword == null || keyword.isEmpty()) return 0;
+        int count = 0;
+        for (KingdomData.OccupiedArea area : StructureHealthManager.getAllStructures(kingdom)) {
+            if (area.destroyed || !matchesStructureKeyword(area.name, keyword)) continue;
+            count++;
+        }
+        return count;
+    }
+
+    private static int countUnitsInStructure(ServerLevel level, KingdomData.Kingdom kingdom,
+                                             String role, BlockPos targetCenter, BlockPos defaultCenter) {
+        AABB box = getKingdomEntitySearchBox(kingdom);
+        int count = 0;
+        for (Entity e : level.getEntities((Entity) null, box, ent ->
+                ent.isAlive()
+                        && kingdom.ownerUuid.equals(ent.getPersistentData().getString(TAG_OWNER).orElse(""))
+                        && role.equals(ent.getPersistentData().getString(TAG_ROLE).orElse("")))) {
+            BlockPos home = getNpcHomePos(e, defaultCenter);
+            if (home.distSqr(targetCenter) <= 36.0) { // mesma estrutura (tolerancia de 6 blocos)
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean checkStructureUnitCapacity(ServerLevel level, ServerPlayer player, KingdomData.Kingdom kingdom,
+                                                      String structureKeyword, String sectorTag, String role,
+                                                      BlockPos targetCenter, BlockPos defaultCenter,
+                                                      int globalCount, int perStructureCap) {
+        int structureCount = countAliveStructuresByKeyword(kingdom, structureKeyword);
+        int maxGlobal = structureCount * perStructureCap;
+        if (globalCount >= maxGlobal) {
+            player.sendSystemMessage(Component.literal(
+                    "§c[" + sectorTag + "] Limite total atingido (" + globalCount + "/" + maxGlobal
+                            + " — máx. " + perStructureCap + " por estrutura). Construa mais " + sectorTag + " para contratar mais!"
+            ));
+            return false;
+        }
+
+        if (targetCenter != null && role != null) {
+            int inThisStructure = countUnitsInStructure(level, kingdom, role, targetCenter, defaultCenter);
+            if (inThisStructure >= perStructureCap) {
+                player.sendSystemMessage(Component.literal(
+                        "§c[" + sectorTag + "] Esta estrutura já atingiu o limite (" + inThisStructure + "/" + perStructureCap
+                                + ")! Contrate no Mestre de outra " + sectorTag + " ou construa uma nova."
+                ));
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean checkStructureRecruitLimit(ServerPlayer player, KingdomData.Kingdom kingdom,
                                                       String structureKeyword, String sectorTag, int requestedLevel) {
         if (player.isCreative()) return true;
-        int structLevel = kingdom.getStructureLevelByName(structureKeyword);
+        BlockPos refPos = LAST_INTERACTED_NPC_POS.getOrDefault(player.getUUID(), player.blockPosition());
+        KingdomData.OccupiedArea nearestArea = findNearestStructureByKeyword(kingdom, structureKeyword, refPos);
+        int structLevel = nearestArea != null ? Math.max(1, nearestArea.level)
+                : kingdom.getStructureLevelByName(structureKeyword);
         int maxAllowed = KingdomData.Kingdom.getMaxRecruitLevelForStructure(structLevel);
         if (requestedLevel > maxAllowed) {
             player.sendSystemMessage(Component.literal(
@@ -1477,6 +1662,8 @@ public class KingdomNpcManager {
 
         switch (unitType) {
             case "WARRIOR", "ARCHER" -> {
+                BlockPos barracksCenter = resolveStructureCenterForPlayer(kingdom, player, "quartel", kingdom.getBarracksPos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "quartel", "Quartel", ROLE_GUARD_UNIT, barracksCenter, kingdom.getBarracksPos(), kingdom.guardsCount, 20)) return;
                 if (!checkStructureRecruitLimit(player, kingdom, "quartel", "Quartel", clampedLevel)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Quartel", clampedLevel)) return;
                 kingdom.guardsCount++;
@@ -1490,10 +1677,12 @@ public class KingdomNpcManager {
                 ));
             }
             case "MINER" -> {
+                BlockPos mineCenter = resolveStructureCenterForPlayer(kingdom, player, "mina", kingdom.getMinePos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "mina", "Mina", ROLE_MINER_UNIT, mineCenter, kingdom.getMinePos(), kingdom.minersCount, 10)) return;
                 if (!checkStructureRecruitLimit(player, kingdom, "mina", "Mina", clampedLevel)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Mina", clampedLevel)) return;
                 kingdom.minersCount++;
-                spawnLeveledWorker(overworld, kingdom, "MINER", clampedLevel);
+                spawnLeveledWorker(overworld, kingdom, "MINER", clampedLevel, mineCenter);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1502,10 +1691,12 @@ public class KingdomNpcManager {
                 ));
             }
             case "FARMER" -> {
+                BlockPos farmCenter = resolveStructureCenterForPlayer(kingdom, player, "fazenda", kingdom.getFarmPos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "fazenda", "Fazenda", ROLE_FARMER_UNIT, farmCenter, kingdom.getFarmPos(), kingdom.farmersCount, 10)) return;
                 if (!checkStructureRecruitLimit(player, kingdom, "fazenda", "Plantacao", clampedLevel)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Plantacao", clampedLevel)) return;
                 kingdom.farmersCount++;
-                spawnLeveledWorker(overworld, kingdom, "FARMER", clampedLevel);
+                spawnLeveledWorker(overworld, kingdom, "FARMER", clampedLevel, farmCenter);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1514,10 +1705,12 @@ public class KingdomNpcManager {
                 ));
             }
             case "LUMBERJACK" -> {
+                BlockPos carpCenter = resolveStructureCenterForPlayer(kingdom, player, "carpintaria", kingdom.getCarpenterPos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "carpintaria", "Carpintaria", ROLE_LUMBERJACK_UNIT, carpCenter, kingdom.getCarpenterPos(), kingdom.lumberjacksCount, 10)) return;
                 if (!checkStructureRecruitLimit(player, kingdom, "carpintaria", "Carpintaria", clampedLevel)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Carpintaria", clampedLevel)) return;
                 kingdom.lumberjacksCount++;
-                spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", clampedLevel);
+                spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", clampedLevel, carpCenter);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1530,10 +1723,12 @@ public class KingdomNpcManager {
                     player.sendSystemMessage(Component.literal("§c[Igreja] Construa a Igreja primeiro para liberar os Clerigos!"));
                     return;
                 }
+                BlockPos churchCenter = resolveStructureCenterForPlayer(kingdom, player, "igreja", kingdom.getChurchPos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "igreja", "Igreja", ROLE_CLERIC_UNIT, churchCenter, kingdom.getChurchPos(), kingdom.clericsCount, 10)) return;
                 if (!checkStructureRecruitLimit(player, kingdom, "igreja", "Igreja", clampedLevel)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Igreja", clampedLevel)) return;
                 kingdom.clericsCount++;
-                spawnLeveledCleric(overworld, kingdom, clampedLevel);
+                spawnLeveledCleric(overworld, kingdom, clampedLevel, churchCenter);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1546,9 +1741,11 @@ public class KingdomNpcManager {
                     player.sendSystemMessage(Component.literal("§c[Torre do Mago] Construa a Torre do Mago primeiro!"));
                     return;
                 }
+                BlockPos towerCenter = resolveStructureCenterForPlayer(kingdom, player, "mago", kingdom.getMageTowerPos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "mago", "Torre do Mago", ROLE_MAGE_UNIT, towerCenter, kingdom.getMageTowerPos(), kingdom.magesCount, 10)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Torre do Mago", clampedLevel)) return;
                 kingdom.magesCount++;
-                spawnLeveledMage(overworld, kingdom, unitType, clampedLevel);
+                spawnLeveledMage(overworld, kingdom, unitType, clampedLevel, towerCenter);
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1600,27 +1797,47 @@ public class KingdomNpcManager {
     }
 
     private static void spawnLeveledWorker(ServerLevel level, KingdomData.Kingdom kingdom, String unitType, int unitLevel) {
+        BlockPos defaultCenter = "MINER".equals(unitType) ? kingdom.getMinePos()
+                : ("LUMBERJACK".equals(unitType) ? kingdom.getCarpenterPos() : kingdom.getFarmPos());
+        spawnLeveledWorker(level, kingdom, unitType, unitLevel, defaultCenter);
+    }
+
+    private static void spawnLeveledWorker(ServerLevel level, KingdomData.Kingdom kingdom, String unitType, int unitLevel, BlockPos targetCenter) {
         Mob worker = createMob(level, "villager");
         if (worker == null) return;
 
         boolean isMiner = "MINER".equals(unitType);
         boolean isLumberjack = "LUMBERJACK".equals(unitType);
+        BlockPos home = targetCenter != null ? targetCenter
+                : (isMiner ? kingdom.getMinePos() : (isLumberjack ? kingdom.getCarpenterPos() : kingdom.getFarmPos()));
 
         if (isMiner) {
-            BlockPos insidePos = findSafeMineInteriorPos(level, kingdom, kingdom.minersCount);
+            BlockPos insidePos = findSafeMineInteriorPos(level, home, kingdom.minersCount);
             worker.setPos(insidePos.getX() + 0.5, insidePos.getY(), insidePos.getZ() + 0.5);
         } else if (isLumberjack) {
-            BlockPos carpFront = getCarpenterMasterPos(level, kingdom);
-            int cx = carpFront.getX() - 2;
-            int cz = carpFront.getZ();
-            int cy = findSafeStandingY(level, cx, kingdom.getCarpenterPos().getY(), cz);
-            worker.setPos(cx + 0.5, cy, cz + 0.5);
+            boolean isNative = home.equals(kingdom.getCarpenterPos());
+            if (isNative) {
+                BlockPos carpFront = getCarpenterMasterPos(level, kingdom);
+                int cx = carpFront.getX() - 2;
+                int cz = carpFront.getZ();
+                int cy = findSafeStandingY(level, cx, home.getY(), cz);
+                worker.setPos(cx + 0.5, cy, cz + 0.5);
+            } else {
+                int cy = findSafeStandingY(level, home.getX() + 2, home.getY(), home.getZ() + 2);
+                worker.setPos(home.getX() + 2.5, cy, home.getZ() + 2.5);
+            }
         } else {
-            BlockPos farmFront = getFarmMasterPos(level, kingdom);
-            int fx = farmFront.getX() + 2;
-            int fz = farmFront.getZ();
-            int fy = findSafeStandingY(level, fx, kingdom.getFarmPos().getY(), fz);
-            worker.setPos(fx + 0.5, fy, fz + 0.5);
+            boolean isNative = home.equals(kingdom.getFarmPos());
+            if (isNative) {
+                BlockPos farmFront = getFarmMasterPos(level, kingdom);
+                int fx = farmFront.getX() + 2;
+                int fz = farmFront.getZ();
+                int fy = findSafeStandingY(level, fx, home.getY(), fz);
+                worker.setPos(fx + 0.5, fy, fz + 0.5);
+            } else {
+                int fy = findSafeStandingY(level, home.getX() + 2, home.getY(), home.getZ() + 2);
+                worker.setPos(home.getX() + 2.5, fy, home.getZ() + 2.5);
+            }
         }
 
         String label = (isMiner ? "§7Mineiro" : (isLumberjack ? "§6Madeireiro" : "§2Fazendeiro")) + " Nv." + unitLevel;
@@ -1635,14 +1852,19 @@ public class KingdomNpcManager {
         tag.putString(TAG_OWNER, kingdom.ownerUuid);
         tag.putBoolean(TAG_PROTECTED, false);
         tag.putInt(TAG_LEVEL, unitLevel);
+        setNpcHomePos(worker, home);
 
         level.addFreshEntity(worker);
     }
 
     private static void spawnLeveledCleric(ServerLevel level, KingdomData.Kingdom kingdom, int unitLevel) {
-        BlockPos base = kingdom.getChurchPos();
-        int cy = findSafeStandingY(level, base.getX() + 1, base.getY(), base.getZ());
-        spawnLeveledClericAt(level, kingdom, unitLevel, new BlockPos(base.getX() + 1, cy, base.getZ()));
+        spawnLeveledCleric(level, kingdom, unitLevel, kingdom.getChurchPos());
+    }
+
+    private static void spawnLeveledCleric(ServerLevel level, KingdomData.Kingdom kingdom, int unitLevel, BlockPos churchCenter) {
+        BlockPos base = churchCenter != null ? churchCenter : kingdom.getChurchPos();
+        BlockPos insidePos = findSafeChurchInteriorPos(level, base);
+        spawnLeveledClericAt(level, kingdom, unitLevel, insidePos);
     }
 
     private static void spawnLeveledClericAt(ServerLevel level, KingdomData.Kingdom kingdom, int unitLevel, BlockPos pos) {
@@ -1688,11 +1910,16 @@ public class KingdomNpcManager {
         tag.putInt(TAG_LEVEL, unitLevel);
         tag.putString(TAG_BASE_NAME, "§dClerigo Nv." + unitLevel);
         setGuardStatus(cleric, STATUS_IDLE);
+        setNpcHomePos(cleric, pos);
 
         level.addFreshEntity(cleric);
     }
 
     private static void spawnLeveledMage(ServerLevel level, KingdomData.Kingdom kingdom, String unitType, int unitLevel) {
+        spawnLeveledMage(level, kingdom, unitType, unitLevel, kingdom.getMageTowerPos());
+    }
+
+    private static void spawnLeveledMage(ServerLevel level, KingdomData.Kingdom kingdom, String unitType, int unitLevel, BlockPos towerCenter) {
         int lv = Math.max(1, Math.min(5, unitLevel));
         EntityType<?> entityType = switch (unitType) {
             case "MAGE_ICE" -> ModEntities.MAGE_ICE.get();
@@ -1703,7 +1930,7 @@ public class KingdomNpcManager {
         Mob mage = (Mob) entityType.create(level, EntitySpawnReason.COMMAND);
         if (mage == null) return;
 
-        BlockPos base = kingdom.getMageTowerPos();
+        BlockPos base = towerCenter != null ? towerCenter : kingdom.getMageTowerPos();
         int my = findSafeStandingY(level, base.getX() + 2, base.getY(), base.getZ());
         mage.setPos(base.getX() + 2.5, my, base.getZ() + 0.5);
         mage.setPersistenceRequired();
@@ -1744,6 +1971,7 @@ public class KingdomNpcManager {
         tag.putInt(TAG_LEVEL, lv);
         tag.putString(TAG_BASE_NAME, baseName);
         setGuardStatus(mage, STATUS_IDLE);
+        setNpcHomePos(mage, base);
 
         level.addFreshEntity(mage);
     }
@@ -1856,6 +2084,7 @@ public class KingdomNpcManager {
 
         switch (tipo.toLowerCase()) {
             case "guarda" -> {
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "quartel", "Quartel", ROLE_GUARD_UNIT, null, kingdom.getBarracksPos(), kingdom.guardsCount, 20)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Quartel", 1)) return;
                 kingdom.guardsCount++;
                 spawnGuardUnit(overworld, kingdom, kingdom.guardsCount - 1);
@@ -1866,9 +2095,11 @@ public class KingdomNpcManager {
                 ));
             }
             case "mineiro" -> {
+                BlockPos mineCenter = resolveStructureCenterForPlayer(kingdom, player, "mina", kingdom.getMinePos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "mina", "Mina", ROLE_MINER_UNIT, mineCenter, kingdom.getMinePos(), kingdom.minersCount, 10)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Mina", 1)) return;
                 kingdom.minersCount++;
-                spawnLeveledWorker(overworld, kingdom, "MINER", 1);
+                spawnLeveledWorker(overworld, kingdom, "MINER", 1, resolveStructureCenterForPlayer(kingdom, player, "mina", kingdom.getMinePos()));
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1876,9 +2107,11 @@ public class KingdomNpcManager {
                 ));
             }
             case "fazendeiro" -> {
+                BlockPos farmCenter = resolveStructureCenterForPlayer(kingdom, player, "fazenda", kingdom.getFarmPos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "fazenda", "Fazenda", ROLE_FARMER_UNIT, farmCenter, kingdom.getFarmPos(), kingdom.farmersCount, 10)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Plantacao", 1)) return;
                 kingdom.farmersCount++;
-                spawnLeveledWorker(overworld, kingdom, "FARMER", 1);
+                spawnLeveledWorker(overworld, kingdom, "FARMER", 1, resolveStructureCenterForPlayer(kingdom, player, "fazenda", kingdom.getFarmPos()));
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1886,9 +2119,11 @@ public class KingdomNpcManager {
                 ));
             }
             case "madeireiro" -> {
+                BlockPos carpCenter = resolveStructureCenterForPlayer(kingdom, player, "carpintaria", kingdom.getCarpenterPos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "carpintaria", "Carpintaria", ROLE_LUMBERJACK_UNIT, carpCenter, kingdom.getCarpenterPos(), kingdom.lumberjacksCount, 10)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Carpintaria", 1)) return;
                 kingdom.lumberjacksCount++;
-                spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", 1);
+                spawnLeveledWorker(overworld, kingdom, "LUMBERJACK", 1, resolveStructureCenterForPlayer(kingdom, player, "carpintaria", kingdom.getCarpenterPos()));
                 manager.saveToDisk();
                 manager.sendHudSnapshot(overworld, player, kingdom, false);
                 player.sendSystemMessage(Component.literal(
@@ -1900,6 +2135,8 @@ public class KingdomNpcManager {
                     player.sendSystemMessage(Component.literal("§c[Igreja] Construa a Igreja primeiro para liberar os Clerigos!"));
                     return;
                 }
+                BlockPos churchCenter = resolveStructureCenterForPlayer(kingdom, player, "igreja", kingdom.getChurchPos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "igreja", "Igreja", ROLE_CLERIC_UNIT, churchCenter, kingdom.getChurchPos(), kingdom.clericsCount, 10)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Igreja", 1)) return;
                 kingdom.clericsCount++;
                 spawnLeveledCleric(overworld, kingdom, 1);
@@ -1914,6 +2151,8 @@ public class KingdomNpcManager {
                     player.sendSystemMessage(Component.literal("§c[Torre do Mago] Construa a Torre do Mago primeiro!"));
                     return;
                 }
+                BlockPos towerCenter = resolveStructureCenterForPlayer(kingdom, player, "mago", kingdom.getMageTowerPos());
+                if (!checkStructureUnitCapacity(overworld, player, kingdom, "mago", "Torre do Mago", ROLE_MAGE_UNIT, towerCenter, kingdom.getMageTowerPos(), kingdom.magesCount, 10)) return;
                 if (!payLeveledUnitCost(player, kingdom, "Torre do Mago", 1)) return;
                 String unitType = switch (tipo.toLowerCase()) {
                     case "mago_gelo" -> "MAGE_ICE";
@@ -1935,6 +2174,8 @@ public class KingdomNpcManager {
         }
     }
 
+    private record WorkerProd(int level, BlockPos targetPos, int searchRadius) {}
+
     public static void produceKingdomResources(ServerLevel overworld, KingdomData.Kingdom kingdom) {
         var rng = overworld.getRandom();
         KingdomDeity deity = kingdom.getDeity();
@@ -1942,73 +2183,88 @@ public class KingdomNpcManager {
         boolean tempusMineBonus = (deity == KingdomDeity.TEMPUS && kingdom.currentTier >= 2);
 
         if (kingdom.minersCount > 0) {
-            BlockPos minePos = CastleStructureBuilder.getMineFrontChestPos(kingdom);
-            List<Integer> minerLevels = collectWorkerLevels(overworld, kingdom, ROLE_MINER_UNIT, kingdom.minersCount);
-            for (int lv : minerLevels) {
-                depositNear(overworld, minePos, new ItemStack(Items.COBBLESTONE, lv + 1));
+            BlockPos nativeMineChest = CastleStructureBuilder.getMineFrontChestPos(kingdom);
+            List<WorkerProd> miners = collectWorkerProduction(
+                    overworld, kingdom, ROLE_MINER_UNIT, kingdom.minersCount, kingdom.getMinePos(), nativeMineChest);
+            for (WorkerProd wp : miners) {
+                int lv = wp.level();
+                BlockPos target = wp.targetPos();
+                int r = wp.searchRadius();
+
+                depositNear(overworld, target, new ItemStack(Items.COBBLESTONE, lv + 1), r, nativeMineChest);
                 int coalAmt = lv >= 5 ? 4 : (lv >= 4 ? 3 : (lv >= 2 ? 2 : 1));
                 if (tempusMineBonus) coalAmt = (int) Math.ceil(coalAmt * 1.4);
-                depositNear(overworld, minePos, new ItemStack(Items.COAL, coalAmt));
+                depositNear(overworld, target, new ItemStack(Items.COAL, coalAmt), r, nativeMineChest);
 
                 if (lv == 2 && rng.nextFloat() < (tempusMineBonus ? 0.70f : 0.50f)) {
-                    depositNear(overworld, minePos, new ItemStack(Items.IRON_INGOT, 1));
+                    depositNear(overworld, target, new ItemStack(Items.IRON_INGOT, 1), r, nativeMineChest);
                 } else if (lv >= 3) {
                     int ironAmt = lv - 2;
                     if (tempusMineBonus) ironAmt = (int) Math.ceil(ironAmt * 1.4);
-                    depositNear(overworld, minePos, new ItemStack(Items.IRON_INGOT, ironAmt));
+                    depositNear(overworld, target, new ItemStack(Items.IRON_INGOT, ironAmt), r, nativeMineChest);
                 }
 
                 if (lv == 3 && rng.nextFloat() < 0.35f) {
-                    depositNear(overworld, minePos, new ItemStack(Items.GOLD_INGOT, 1));
+                    depositNear(overworld, target, new ItemStack(Items.GOLD_INGOT, 1), r, nativeMineChest);
                 } else if (lv >= 4) {
-                    depositNear(overworld, minePos, new ItemStack(Items.GOLD_INGOT, lv - 3));
+                    depositNear(overworld, target, new ItemStack(Items.GOLD_INGOT, lv - 3), r, nativeMineChest);
                 }
 
                 if (lv == 4 && rng.nextFloat() < 0.25f) {
-                    depositNear(overworld, minePos, new ItemStack(Items.DIAMOND, 1));
+                    depositNear(overworld, target, new ItemStack(Items.DIAMOND, 1), r, nativeMineChest);
                 } else if (lv >= 5) {
                     if (rng.nextFloat() < 0.50f) {
-                        depositNear(overworld, minePos, new ItemStack(Items.DIAMOND, 1));
+                        depositNear(overworld, target, new ItemStack(Items.DIAMOND, 1), r, nativeMineChest);
                     }
                     if (rng.nextFloat() < 0.30f) {
-                        depositNear(overworld, minePos, new ItemStack(Items.EMERALD, 1));
+                        depositNear(overworld, target, new ItemStack(Items.EMERALD, 1), r, nativeMineChest);
                     }
                 }
             }
         }
 
         if (kingdom.farmersCount > 0) {
-            BlockPos farmPos = CastleStructureBuilder.getFarmFrontChestPos(kingdom);
-            List<Integer> farmerLevels = collectWorkerLevels(overworld, kingdom, ROLE_FARMER_UNIT, kingdom.farmersCount);
-            for (int lv : farmerLevels) {
+            BlockPos nativeFarmChest = CastleStructureBuilder.getFarmFrontChestPos(kingdom);
+            List<WorkerProd> farmers = collectWorkerProduction(
+                    overworld, kingdom, ROLE_FARMER_UNIT, kingdom.farmersCount, kingdom.getFarmPos(), nativeFarmChest);
+            for (WorkerProd wp : farmers) {
+                int lv = wp.level();
+                BlockPos target = wp.targetPos();
+                int r = wp.searchRadius();
+
                 int wheatAmt = silvanusBonus ? (int) Math.ceil((lv + 1) * 1.5) : (lv + 1);
                 int breadAmt = lv >= 5 ? 4 : (lv >= 4 ? 3 : (lv >= 2 ? 2 : 1));
                 if (silvanusBonus) breadAmt = (int) Math.ceil(breadAmt * 1.5);
 
-                depositNear(overworld, farmPos, new ItemStack(Items.WHEAT, wheatAmt));
-                depositNear(overworld, farmPos, new ItemStack(Items.BREAD, breadAmt));
+                depositNear(overworld, target, new ItemStack(Items.WHEAT, wheatAmt), r, nativeFarmChest);
+                depositNear(overworld, target, new ItemStack(Items.BREAD, breadAmt), r, nativeFarmChest);
 
                 if (lv == 2 && rng.nextFloat() < (silvanusBonus ? 0.60f : 0.40f)) {
-                    depositNear(overworld, farmPos, new ItemStack(Items.COOKED_BEEF, 1));
+                    depositNear(overworld, target, new ItemStack(Items.COOKED_BEEF, 1), r, nativeFarmChest);
                 } else if (lv >= 3) {
                     int beefAmt = silvanusBonus ? (int) Math.ceil((lv - 2) * 1.5) : (lv - 2);
-                    depositNear(overworld, farmPos, new ItemStack(Items.COOKED_BEEF, beefAmt));
+                    depositNear(overworld, target, new ItemStack(Items.COOKED_BEEF, beefAmt), r, nativeFarmChest);
                 }
 
                 if (lv == 3 && rng.nextFloat() < 0.50f) {
-                    depositNear(overworld, farmPos, new ItemStack(Items.BAKED_POTATO, 1));
+                    depositNear(overworld, target, new ItemStack(Items.BAKED_POTATO, 1), r, nativeFarmChest);
                 } else if (lv == 4) {
-                    depositNear(overworld, farmPos, new ItemStack(Items.APPLE, 1));
+                    depositNear(overworld, target, new ItemStack(Items.APPLE, 1), r, nativeFarmChest);
                 } else if (lv >= 5 && rng.nextFloat() < 0.35f) {
-                    depositNear(overworld, farmPos, new ItemStack(Items.GOLDEN_APPLE, 1));
+                    depositNear(overworld, target, new ItemStack(Items.GOLDEN_APPLE, 1), r, nativeFarmChest);
                 }
             }
         }
 
         if (kingdom.lumberjacksCount > 0) {
-            BlockPos carpPos = CastleStructureBuilder.getCarpenterFrontChestPos(kingdom);
-            List<Integer> lumberLevels = collectWorkerLevels(overworld, kingdom, ROLE_LUMBERJACK_UNIT, kingdom.lumberjacksCount);
-            for (int lv : lumberLevels) {
+            BlockPos nativeCarpChest = CastleStructureBuilder.getCarpenterFrontChestPos(kingdom);
+            List<WorkerProd> lumberjacks = collectWorkerProduction(
+                    overworld, kingdom, ROLE_LUMBERJACK_UNIT, kingdom.lumberjacksCount, kingdom.getCarpenterPos(), nativeCarpChest);
+            for (WorkerProd wp : lumberjacks) {
+                int lv = wp.level();
+                BlockPos target = wp.targetPos();
+                int r = wp.searchRadius();
+
                 int logs = switch (lv) {
                     case 1 -> 2;
                     case 2 -> 3;
@@ -2017,7 +2273,7 @@ public class KingdomNpcManager {
                     default -> 8;
                 };
                 if (silvanusBonus) logs = (int) Math.ceil(logs * 1.5);
-                depositNear(overworld, carpPos, new ItemStack(Items.OAK_LOG, logs));
+                depositNear(overworld, target, new ItemStack(Items.OAK_LOG, logs), r, nativeCarpChest);
 
                 if (lv >= 2) {
                     int planks = switch (lv) {
@@ -2027,45 +2283,56 @@ public class KingdomNpcManager {
                         default -> 8;
                     };
                     if (silvanusBonus) planks = (int) Math.ceil(planks * 1.5);
-                    depositNear(overworld, carpPos, new ItemStack(Items.OAK_PLANKS, planks));
+                    depositNear(overworld, target, new ItemStack(Items.OAK_PLANKS, planks), r, nativeCarpChest);
                 }
             }
         }
     }
 
-    private static List<Integer> collectWorkerLevels(ServerLevel level, KingdomData.Kingdom kingdom,
-                                                     String role, int expectedCount) {
+    private static List<WorkerProd> collectWorkerProduction(ServerLevel level, KingdomData.Kingdom kingdom,
+                                                            String role, int expectedCount,
+                                                            BlockPos nativeCenter, BlockPos nativeChestPos) {
         AABB box = getKingdomEntitySearchBox(kingdom);
-        List<Integer> levels = new java.util.ArrayList<>();
+        List<WorkerProd> list = new java.util.ArrayList<>();
         for (Entity e : level.getEntities((Entity) null, box, ent ->
                 ent.isAlive()
                         && kingdom.ownerUuid.equals(ent.getPersistentData().getString(TAG_OWNER).orElse(""))
                         && role.equals(ent.getPersistentData().getString(TAG_ROLE).orElse("")))) {
-            int lv = e.getPersistentData().getInt(TAG_LEVEL).orElse(1);
-            levels.add(Math.max(1, Math.min(5, lv)));
+            int lv = Math.max(1, Math.min(5, e.getPersistentData().getInt(TAG_LEVEL).orElse(1)));
+            BlockPos home = getNpcHomePos(e, nativeCenter);
+            if (home.equals(nativeCenter)) {
+                list.add(new WorkerProd(lv, nativeChestPos, 8));
+            } else {
+                list.add(new WorkerProd(lv, home, 16));
+            }
         }
-        while (levels.size() < expectedCount) {
-            levels.add(1);
+        while (list.size() < expectedCount) {
+            list.add(new WorkerProd(1, nativeChestPos, 8));
         }
-        return levels;
+        return list;
     }
 
-    private static void depositNear(ServerLevel level, BlockPos center, ItemStack toInsert) {
+    private static void depositNear(ServerLevel level, BlockPos center, ItemStack toInsert, int radius, BlockPos fallbackPos) {
         if (toInsert.isEmpty()) return;
 
-        // 1. Tenta primeiro o bau exato na posicao frontal
+        // 1. Tenta primeiro o bau exato na posicao alvo
         if (tryInsertIntoChest(level, center, toInsert)) {
             return;
         }
 
-        // 2. Fallback: procura apenas baus (ignora fornalhas/barris do .nbt) com raio ±8 para cobrir Nv.1/2/3
-        BlockPos min = center.offset(-8, -2, -8);
-        BlockPos max = center.offset(8, 4, 8);
+        // 2. Procura o bau proprio da estrutura (ignora fornalhas/barris e baus de loot vanilla)
+        BlockPos min = center.offset(-radius, -2, -radius);
+        BlockPos max = center.offset(radius, 4, radius);
 
         for (BlockPos pos : BlockPos.betweenClosed(min, max)) {
             if (tryInsertIntoChest(level, pos, toInsert)) {
                 return;
             }
+        }
+
+        // 3. Fallback opcional para o bau nativo caso o bau proprio esteja cheio ou nao exista
+        if (fallbackPos != null && !fallbackPos.equals(center)) {
+            depositNear(level, fallbackPos, toInsert, 8, null);
         }
     }
 
@@ -2073,6 +2340,7 @@ public class KingdomNpcManager {
         if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return false;
         BlockEntity be = level.getBlockEntity(pos);
         if (!(be instanceof ChestBlockEntity container)) return false;
+        if (container.getLootTable() != null) return false;
 
         for (int i = 0; i < container.getContainerSize(); i++) {
             ItemStack slot = container.getItem(i);
@@ -2252,12 +2520,12 @@ public class KingdomNpcManager {
             String role = mob.getPersistentData().getString(TAG_ROLE).orElse("");
 
             if (ROLE_MINER_UNIT.equals(role)) {
-                BlockPos minePos = kingdom.getMinePos();
+                BlockPos minePos = getNpcHomePos(mob, kingdom.getMinePos());
                 boolean outsideOnSurface = mob.getY() >= minePos.getY();
                 boolean tooFar = mob.distanceToSqr(minePos.getX() + 0.5, minePos.getY() - 5.0, minePos.getZ() + 0.5) > 12.0 * 12.0;
 
                 if (outsideOnSurface || tooFar) {
-                    BlockPos insidePos = findSafeMineInteriorPos(overworld, kingdom, mob.getId());
+                    BlockPos insidePos = findSafeMineInteriorPos(overworld, minePos, mob.getId());
                     if (outsideOnSurface && mob.getNavigation().isDone()) {
                         mob.teleportTo(insidePos.getX() + 0.5, insidePos.getY(), insidePos.getZ() + 0.5);
                     } else {
@@ -2268,7 +2536,8 @@ public class KingdomNpcManager {
             }
 
             if (ROLE_FARMER_UNIT.equals(role) || ROLE_LUMBERJACK_UNIT.equals(role)) {
-                BlockPos home = ROLE_LUMBERJACK_UNIT.equals(role) ? kingdom.getCarpenterPos() : kingdom.getFarmPos();
+                BlockPos defaultHome = ROLE_LUMBERJACK_UNIT.equals(role) ? kingdom.getCarpenterPos() : kingdom.getFarmPos();
+                BlockPos home = getNpcHomePos(mob, defaultHome);
                 if (mob.distanceToSqr(home.getX() + 0.5, home.getY(), home.getZ() + 0.5) > 14.0 * 14.0) {
                     int hy = findSafeStandingY(overworld, home.getX() + 1, home.getY(), home.getZ() + 1);
                     moveNpcStepToward(overworld, mob, home.getX() + 1.5, hy, home.getZ() + 1.5, 1.05);
@@ -2374,7 +2643,7 @@ public class KingdomNpcManager {
 
         if (bestTarget == null) {
             if (!hasActiveOrder) {
-                BlockPos home = kingdom.getChurchPos();
+                BlockPos home = getNpcHomePos(cleric, kingdom.getChurchPos());
                 if (cleric.distanceToSqr(home.getX() + 0.5, home.getY(), home.getZ() + 0.5) > 12.0 * 12.0) {
                     int hy = findSafeStandingY(overworld, home.getX() + 1, home.getY(), home.getZ());
                     moveNpcStepToward(overworld, cleric, home.getX() + 1.5, hy, home.getZ() + 0.5, 1.05);

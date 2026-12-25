@@ -25,6 +25,7 @@ import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
@@ -60,6 +61,9 @@ public final class StructureHealthManager {
         }
         if (!kingdom.coreStructures.isEmpty()) {
             for (KingdomData.OccupiedArea area : kingdom.coreStructures) {
+                if (area.baseY <= 0) {
+                    area.baseY = kingdom.centerY;
+                }
                 if ("Castelo".equals(area.name)) {
                     expandBounds(area, kingdom.getCenterPos(), 16);
                     if (!area.destroyed) {
@@ -360,18 +364,28 @@ public final class StructureHealthManager {
         return (area.name != null ? area.name : "Estrutura") + "_" + area.minX + "_" + area.minZ;
     }
 
-    private static double getStructureBarY(KingdomData.OccupiedArea area, int defaultBaseY) {
+    private static double getStructureBarY(ServerLevel level, KingdomData.OccupiedArea area, int defaultBaseY) {
         int baseY = area.baseY > 0 ? area.baseY : defaultBaseY;
-        String lower = area.name != null ? area.name.toLowerCase() : "";
-        if (lower.contains("castelo") || lower.contains("torre")) return baseY + 14.0;
-        if (lower.contains("igreja") || lower.contains("quartel")) return baseY + 10.0;
-        return baseY + 7.5;
+        int maxTopY = baseY + 6;
+        int capY = baseY + 42;
+
+        // Mede a altura real do telhado dentro da area da estrutura (passo de 2 blocos para performance)
+        for (int x = area.minX; x <= area.maxX; x += 2) {
+            for (int z = area.minZ; z <= area.maxZ; z += 2) {
+                if (!level.hasChunk(x >> 4, z >> 4)) continue;
+                int topY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                if (topY > maxTopY && topY <= capY) {
+                    maxTopY = topY;
+                }
+            }
+        }
+        return maxTopY + 1.5;
     }
 
     public static void syncStructureHealthBars(ServerLevel level, KingdomData.Kingdom kingdom) {
         AABB box = new AABB(
-                kingdom.getMinX() - 16, kingdom.centerY - 10, kingdom.getMinZ() - 16,
-                kingdom.getMaxX() + 16, kingdom.centerY + 60, kingdom.getMaxZ() + 16
+                kingdom.getMinX() - 16, kingdom.centerY - 64, kingdom.getMinZ() - 16,
+                kingdom.getMaxX() + 16, kingdom.centerY + 80, kingdom.getMaxZ() + 16
         );
 
         java.util.Map<String, Entity> existingBars = new java.util.HashMap<>();
@@ -396,8 +410,21 @@ public final class StructureHealthManager {
             activeKeys.add(hpKey);
 
             double x = area.getCenterX() + 0.5;
-            double y = getStructureBarY(area, kingdom.centerY);
+            double y = getStructureBarY(level, area, kingdom.centerY);
             double z = area.getCenterZ() + 0.5;
+
+            if ("Castelo".equalsIgnoreCase(area.name)) {
+                int baseY = area.baseY > 0 ? area.baseY : kingdom.centerY;
+                int frontOffset = switch (area.level) {
+                    case 1 -> 8;
+                    case 2 -> 10;
+                    case 3 -> 12;
+                    case 4 -> 15;
+                    default -> 18;
+                };
+                z = area.getCenterZ() - frontOffset + 0.5;
+                y = baseY + 9.0;
+            }
 
             String nameLabel = "§6§l" + area.name;
             String hpLabel = HealthBarHelper.buildBar(area.hp, area.maxHp, 10);
@@ -434,6 +461,11 @@ public final class StructureHealthManager {
                 level.addFreshEntity(bar);
             }
         } else {
+            bar.setNoGravity(true);
+            bar.setInvisible(true);
+            if (bar.distanceToSqr(x, y, z) > 0.25) {
+                bar.teleportTo(x, y, z);
+            }
             HealthBarHelper.shrinkMarkerStand(bar);
             if (!bar.hasCustomName() || !label.equals(bar.getCustomName().getString())) {
                 bar.setCustomName(Component.literal(label));
@@ -450,3 +482,8 @@ public final class StructureHealthManager {
         }
     }
 }
+
+
+
+
+

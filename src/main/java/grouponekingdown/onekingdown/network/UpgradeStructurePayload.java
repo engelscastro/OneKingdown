@@ -82,10 +82,11 @@ public record UpgradeStructurePayload(String targetCategory) implements CustomPa
             }
 
             StructureHealthManager.ensureCoreStructures(kingdom);
-            KingdomData.OccupiedArea area = kingdom.findUpgradableArea(keyword);
-            if (area == null && "STABLE".equals(cat)) {
-                area = kingdom.findUpgradableArea("estabulo");
+            BlockPos refPos = KingdomNpcManager.getLastInteractedNpcPos(player.getUUID());
+            if (refPos == null) {
+                refPos = player.blockPosition();
             }
+            KingdomData.OccupiedArea area = KingdomNpcManager.findNearestStructureByKeyword(kingdom, keyword, refPos);
             if (area == null) {
                 player.sendSystemMessage(Component.literal("§c[Construtor] Nenhuma estrutura desse tipo encontrada no reino para evoluir."));
                 return;
@@ -149,13 +150,25 @@ public record UpgradeStructurePayload(String targetCategory) implements CustomPa
                 default -> new BlockPos(area.getCenterX(), area.baseY, area.getCenterZ());
             } : new BlockPos(area.getCenterX(), area.baseY, area.getCenterZ());
 
-            net.minecraft.core.Direction fixedFront = switch (cat) {
-                case "MINE" -> net.minecraft.core.Direction.EAST;
-                case "GUARD", "BARRACKS" -> net.minecraft.core.Direction.WEST;
-                case "FARM" -> net.minecraft.core.Direction.SOUTH;
-                case "CARPENTER" -> net.minecraft.core.Direction.NORTH;
-                default -> null;
-            };
+            net.minecraft.core.Direction fixedFront;
+            if (area.coreStructure) {
+                fixedFront = switch (cat) {
+                    case "CASTLE" -> net.minecraft.core.Direction.SOUTH;
+                    case "MINE" -> net.minecraft.core.Direction.EAST;
+                    case "GUARD", "BARRACKS" -> net.minecraft.core.Direction.WEST;
+                    case "FARM" -> net.minecraft.core.Direction.SOUTH;
+                    case "CARPENTER" -> net.minecraft.core.Direction.NORTH;
+                    default -> null;
+                };
+            } else {
+                int dx = refPos.getX() - center.getX();
+                int dz = refPos.getZ() - center.getZ();
+                if (Math.abs(dx) >= Math.abs(dz)) {
+                    fixedFront = (dx >= 0) ? net.minecraft.core.Direction.EAST : net.minecraft.core.Direction.WEST;
+                } else {
+                    fixedFront = (dz >= 0) ? net.minecraft.core.Direction.SOUTH : net.minecraft.core.Direction.NORTH;
+                }
+            }
 
             boolean started = ProgressiveStructureBuilder.startUpgrade(overworld, kingdom, nextStruct, center, fixedFront, player);
             if (!started) {

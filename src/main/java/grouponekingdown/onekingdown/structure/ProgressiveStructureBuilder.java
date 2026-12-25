@@ -16,7 +16,10 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.SwingAnimation;
@@ -64,9 +67,11 @@ public class ProgressiveStructureBuilder {
                  FARM_NV1, FARM_NV2, FARM_NV3,
                  MINA_NV1, MINA_NV2, MINA_NV3,
                  CARPENTER_NV1, CARPENTER_NV2, CARPENTER_NV3,
-                 HOUSE_NV1, HOUSE_NV2,
+                 HOUSE_NV1,
                  IGREJA_NV1, IGREJA_NV2,
-                 TORRE_MAGO -> Direction.NORTH;
+                 TORRE_MAGO,
+                 CASTLE_NV3 -> Direction.NORTH;
+            case HOUSE_NV2 -> Direction.EAST;
             default -> Direction.SOUTH;
         };
     }
@@ -169,13 +174,6 @@ public class ProgressiveStructureBuilder {
         Rotation effectiveRotation = rotationBetween(nativeFront, desiredFront);
 
         List<ItemStack> savedItems = new ArrayList<>();
-        if (isUpgrade) {
-            int saveRadius = Math.max(16, (Math.max(size.getX(), size.getZ()) / 2) + 6);
-            int saveDepth = (structure == BuildableStructure.MINA_NV1
-                    || structure == BuildableStructure.MINA_NV2
-                    || structure == BuildableStructure.MINA_NV3) ? 24 : 4;
-            savedItems.addAll(collectAndClearChestsInArea(level, center, saveRadius, saveDepth));
-        }
 
         int totalLayers = Math.max(1, size.getY());
         int totalTicks = Math.max(20, (int) Math.round((structure.buildTimeSeconds * 20) / speedMult));
@@ -305,6 +303,24 @@ public class ProgressiveStructureBuilder {
             }
         }
 
+        if (job.isUpgrade && !job.upgradeCleaned) {
+            job.upgradeCleaned = true;
+            KingdomManager manager = KingdomManager.get();
+            if (manager != null) {
+                manager.getKingdomByPlayer(job.ownerPlayerUuid).ifPresent(kingdom -> {
+                    boolean isMine = (job.structure == BuildableStructure.MINA_NV1
+                            || job.structure == BuildableStructure.MINA_NV2
+                            || job.structure == BuildableStructure.MINA_NV3);
+                    int clearRadius = Math.max(12, (Math.max(job.size.getX(), job.size.getZ()) / 2) + 3);
+                    int clearDepth = isMine ? Math.max(24, job.size.getY() + 2) : 2;
+                    int saveRadius = Math.max(16, clearRadius + 3);
+
+                    job.savedChestItems.addAll(collectAndClearChestsInArea(level, job.surfaceCenter, saveRadius, 2));
+                    evacuateNpcsFromUpgradeArea(level, kingdom, job.surfaceCenter, clearRadius + 2, clearDepth, job.frontDirection);
+                });
+            }
+        }
+
         job.elapsedTicks++;
 
         if (builderNpc != null && job.elapsedTicks % 10 == 0) {
@@ -348,6 +364,75 @@ public class ProgressiveStructureBuilder {
         level.setBlock(chestPos.above(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
         level.setBlock(chestPos, Blocks.CHEST.defaultBlockState(), Block.UPDATE_ALL);
         return chestPos;
+    }
+
+    private static void evacuateNpcsFromUpgradeArea(ServerLevel level, KingdomData.Kingdom kingdom,
+                                                    BlockPos center, int radius, int depth, Direction front) {
+        AABB dangerBox = new AABB(
+                center.getX() - radius, center.getY() - depth - 2, center.getZ() - radius,
+                center.getX() + radius + 1, center.getY() + 36, center.getZ() + radius + 1
+        );
+
+        int safeDist = radius + 3;
+        int safeX = center.getX() + front.getStepX() * safeDist;
+        int safeZ = center.getZ() + front.getStepZ() * safeDist;
+        int safeY = KingdomNpcManager.findSafeStandingY(level, safeX, center.getY() - 2, safeZ);
+
+        for (Entity e : level.getEntities((Entity) null, dangerBox, ent ->
+                ent instanceof LivingEntity && ent.isAlive() && !(ent instanceof Player))) {
+            e.teleportTo(safeX + 0.5, safeY, safeZ + 0.5);
+            if (e instanceof Mob mob) {
+                mob.getNavigation().stop();
+            }
+        }
+    }
+
+    private static BlockPos findGroundFrontSpot(ServerLevel level, BlockPos center, Direction front, int startForward, int rightSide) {
+        int groundY = center.getY() + 1;
+        for (int offset = startForward; offset <= startForward + 8; offset++) {
+            BlockPos candidate = offsetFrontSide(center, front, offset, rightSide);
+            int x = candidate.getX();
+            int z = candidate.getZ();
+            level.getChunk(x >> 4, z >> 4);
+
+            BlockPos floor = new BlockPos(x, groundY - 1, z);
+            BlockPos feet = new BlockPos(x, groundY, z);
+            BlockPos head = feet.above();
+            BlockPos aboveHead = head.above();
+
+            boolean hasFloor = !level.getBlockState(floor).getCollisionShape(level, floor).isEmpty();
+            boolean feetFree = level.getBlockState(feet).getCollisionShape(level, feet).isEmpty();
+            boolean headFree = level.getBlockState(head).getCollisionShape(level, head).isEmpty();
+            boolean openSky = level.getBlockState(aboveHead).getCollisionShape(level, aboveHead).isEmpty();
+
+            if (hasFloor && feetFree && headFree && openSky) {
+                return feet;
+            }
+        }
+        BlockPos fallback = offsetFrontSide(center, front, startForward, rightSide);
+        return new BlockPos(fallback.getX(), groundY, fallback.getZ());
+    }
+
+    private static void repositionExtraMaster(ServerLevel level, KingdomData.Kingdom kingdom,
+                                              BlockPos center, String role, Direction front, int startForward, int rightSide, float yaw) {
+        AABB search = new AABB(
+                center.getX() - 32, center.getY() - 8, center.getZ() - 32,
+                center.getX() + 33, center.getY() + 28, center.getZ() + 33
+        );
+        BlockPos safePos = findGroundFrontSpot(level, center, front, startForward, rightSide);
+        for (Entity e : level.getEntities((Entity) null, search, ent ->
+                ent.isAlive()
+                        && kingdom.ownerUuid.equals(ent.getPersistentData().getString(KingdomNpcManager.TAG_OWNER).orElse(""))
+                        && ent.getPersistentData().getBoolean(KingdomNpcManager.TAG_EXTRA_MASTER).orElse(false)
+                        && role.equals(ent.getPersistentData().getString(KingdomNpcManager.TAG_ROLE).orElse("")))) {
+            e.teleportTo(safePos.getX() + 0.5, safePos.getY(), safePos.getZ() + 0.5);
+            e.setYRot(yaw);
+            e.setYHeadRot(yaw);
+            if (e instanceof LivingEntity living) {
+                living.setYBodyRot(yaw);
+            }
+            break;
+        }
     }
 
     private static List<ItemStack> collectAndClearChestsInArea(ServerLevel level, BlockPos center, int radius, int depth) {
@@ -474,11 +559,12 @@ public class ProgressiveStructureBuilder {
                             CastleStructureBuilder.removeChestsInArea(level, center, 16, 24);
 
                             BlockPos chestPos = placeFrontChest(level, offsetFrontSide(center, front, frontOffset, -3));
+                            BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
                             if (job.isUpgrade) {
                                 restoreItemsIntoChest(level, chestPos, job.savedChestItems);
+                                repositionExtraMaster(level, kingdom, center, KingdomNpcManager.ROLE_MINE_MASTER, front, frontOffset, 3, npcYaw);
                                 KingdomNpcManager.syncKingdomNpcs(level, kingdom);
                             } else {
-                                BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
                                 KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
                                         KingdomNpcManager.ROLE_MINE_MASTER, "§b§lMestre da Mina", masterPos, npcYaw);
                             }
@@ -493,11 +579,12 @@ public class ProgressiveStructureBuilder {
                             CastleStructureBuilder.removeChestsInArea(level, center, halfMax + 4, 2);
 
                             BlockPos chestPos = placeFrontChest(level, offsetFrontSide(center, front, frontOffset, -3));
+                            BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
                             if (job.isUpgrade) {
                                 restoreItemsIntoChest(level, chestPos, job.savedChestItems);
+                                repositionExtraMaster(level, kingdom, center, KingdomNpcManager.ROLE_FARM_MASTER, front, frontOffset, 3, npcYaw);
                                 KingdomNpcManager.syncKingdomNpcs(level, kingdom);
                             } else {
-                                BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
                                 KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
                                         KingdomNpcManager.ROLE_FARM_MASTER, "§a§lMestre da Fazenda", masterPos, npcYaw);
                             }
@@ -512,11 +599,12 @@ public class ProgressiveStructureBuilder {
                             CastleStructureBuilder.removeChestsInArea(level, center, halfMax + 4, 2);
 
                             BlockPos chestPos = placeFrontChest(level, offsetFrontSide(center, front, frontOffset, -3));
+                            BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
                             if (job.isUpgrade) {
                                 restoreItemsIntoChest(level, chestPos, job.savedChestItems);
+                                repositionExtraMaster(level, kingdom, center, KingdomNpcManager.ROLE_CARPENTER_MASTER, front, frontOffset, 3, npcYaw);
                                 KingdomNpcManager.syncKingdomNpcs(level, kingdom);
                             } else {
-                                BlockPos masterPos = offsetFrontSide(center, front, frontOffset, 3);
                                 KingdomNpcManager.spawnExtraStructureMaster(level, kingdom,
                                         KingdomNpcManager.ROLE_CARPENTER_MASTER, "§6§lMestre Carpinteiro", masterPos, npcYaw);
                             }
@@ -661,9 +749,38 @@ public class ProgressiveStructureBuilder {
         return null;
     }
 
+    private static boolean isCastleStructure(BuildableStructure structure) {
+        return structure == BuildableStructure.CASTLE_NV1
+                || structure == BuildableStructure.CASTLE_NV2
+                || structure == BuildableStructure.CASTLE_NV3
+                || structure == BuildableStructure.CASTLE_NV4
+                || structure == BuildableStructure.CASTLE_NV5;
+    }
+
     private static void placeNbtLayer(ServerLevel level, ConstructionJob job, int layerOffset) {
         int worldY = job.placeOrigin.getY() + layerOffset;
         int maxDim = Math.max(job.size.getX(), job.size.getZ()) + 4;
+
+        // Em upgrades de Castelo, limpa apenas a fatia horizontal atual (acima do chao)
+        // para que paredes/tetos do nivel anterior nao fiquem no meio do novo salao
+        if (job.isUpgrade && isCastleStructure(job.structure) && worldY > job.surfaceCenter.getY()) {
+            boolean rotated90 = (job.rotation == Rotation.CLOCKWISE_90 || job.rotation == Rotation.COUNTERCLOCKWISE_90);
+            int halfX = ((rotated90 ? job.size.getZ() : job.size.getX()) / 2) + 1;
+            int halfZ = ((rotated90 ? job.size.getX() : job.size.getZ()) / 2) + 1;
+            int cx = job.surfaceCenter.getX();
+            int cz = job.surfaceCenter.getZ();
+            BlockState air = Blocks.AIR.defaultBlockState();
+            BlockPos.MutableBlockPos mPos = new BlockPos.MutableBlockPos();
+            for (int x = cx - halfX; x <= cx + halfX; x++) {
+                for (int z = cz - halfZ; z <= cz + halfZ; z++) {
+                    mPos.set(x, worldY, z);
+                    if (!level.getBlockState(mPos).isAir()) {
+                        level.removeBlockEntity(mPos);
+                        level.setBlock(mPos, air, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
+                    }
+                }
+            }
+        }
 
         // Restringe a colocacao apenas a fatia horizontal atual (worldY), sempre de baixo para cima
         BoundingBox sliceBox = new BoundingBox(
@@ -1040,6 +1157,7 @@ public class ProgressiveStructureBuilder {
         final List<ItemStack> savedChestItems;
 
         boolean builderArrived = false;
+        boolean upgradeCleaned = false;
         int approachTicks = 0;
         int elapsedTicks = 0;
         int nextLayer = 0;
