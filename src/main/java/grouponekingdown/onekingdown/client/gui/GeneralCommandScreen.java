@@ -72,7 +72,7 @@ public class GeneralCommandScreen extends Screen {
 
     private Tab activeTab = Tab.STRUCTURES;
     private int selectedStructureEra = 1;    // 1..4 = Era especifica, 0 = Todas
-    private String selectedTarget = "GUARD"; // GUARD, CLERIC, MAGE, HERO, ALL
+    private String selectedTarget = "GUARD"; // GUARD, CLERIC, MAGE, HERO, BUILDER, ALL
     private int groupSize = 0;               // 0 = Todos do tipo selecionado
     private int scrollOffset = 0;
 
@@ -243,29 +243,31 @@ public class GeneralCommandScreen extends Screen {
     }
 
     private void initTroopsTab(int contentLeft, int top) {
-        // 5 seletores: 60 * 5 + 4 * 4 = 316 px exatos
+        // 6 seletores: 50 * 5 + 51 + 5 * 3 = 316 px exatos
         int targetY = top + 62;
-        int gap = 4;
-        int targetW = 60;
-        String[] keys = {"GUARD", "CLERIC", "MAGE", "HERO", "ALL"};
-        String[] labels = {"Guardas", "Clérigos", "Magos", "Herói", "Todos"};
+        int gap = 3;
+        String[] keys = {"GUARD", "CLERIC", "MAGE", "HERO", "BUILDER", "ALL"};
+        String[] labels = {"Guardas", "Clérigos", "Magos", "Herói", "Constr.", "Todos"};
 
+        int curX = contentLeft;
         for (int i = 0; i < keys.length; i++) {
             String key = keys[i];
+            int targetW = (i == keys.length - 1) ? 51 : 50;
             boolean isSel = key.equals(this.selectedTarget);
-            addMedievalButton(contentLeft + i * (targetW + gap), targetY, targetW, 18,
+            addMedievalButton(curX, targetY, targetW, 18,
                     labels[i], null, ButtonStyle.SUB_TAB, isSel, !isSel, () -> {
                         this.selectedTarget = key;
                         this.init();
                     });
+            curX += targetW + gap;
         }
 
         int rowY = top + 88;
         int contentRight = contentLeft + CONTENT_W;
-        boolean isHeroOnly = "HERO".equals(this.selectedTarget);
+        boolean isSingleUnit = "HERO".equals(this.selectedTarget) || "BUILDER".equals(this.selectedTarget);
 
         addMedievalButton(contentRight - 82, rowY, 20, 18, "−", null,
-                ButtonStyle.STEPPER, false, !isHeroOnly && groupSize > 0, () -> {
+                ButtonStyle.STEPPER, false, !isSingleUnit && groupSize > 0, () -> {
                     if (groupSize > 0) {
                         groupSize--;
                         this.init();
@@ -273,14 +275,14 @@ public class GeneralCommandScreen extends Screen {
                 });
 
         addMedievalButton(contentRight - 20, rowY, 20, 18, "+", null,
-                ButtonStyle.STEPPER, false, !isHeroOnly && groupSize < 20, () -> {
+                ButtonStyle.STEPPER, false, !isSingleUnit && groupSize < 20, () -> {
                     if (groupSize < 20) {
                         groupSize++;
                         this.init();
                     }
                 });
 
-        int effectiveSize = isHeroOnly ? 1 : groupSize;
+        int effectiveSize = isSingleUnit ? 1 : groupSize;
         int ordersStartY = top + 114;
 
         addMedievalButton(contentLeft, ordersStartY, CONTENT_W, 20,
@@ -592,6 +594,7 @@ public class GeneralCommandScreen extends Screen {
             case "CLERIC" -> "Clérigos";
             case "MAGE" -> "Magos";
             case "HERO" -> "Herói";
+            case "BUILDER" -> "Construtor";
             default -> "Todos Combatentes";
         };
         drawScaledText(gui, "Efetivo destacado (" + targetName + "):", contentLeft + 2, rowY + 5.5f, 0.84f, COL_INK_TITLE);
@@ -601,7 +604,7 @@ public class GeneralCommandScreen extends Screen {
         gui.fill(boxX, rowY, boxX + boxW, rowY + 18, 0xFFEEDAB2);
         gui.outline(boxX, rowY, boxW, 18, COL_BORDER_GOLD);
 
-        String groupLabel = "HERO".equals(this.selectedTarget)
+        String groupLabel = ("HERO".equals(this.selectedTarget) || "BUILDER".equals(this.selectedTarget))
                 ? "1"
                 : (groupSize == 0 ? "Todos" : String.valueOf(groupSize));
         drawScaledCenteredText(gui, groupLabel, boxX + boxW / 2.0f, rowY + 5.5f, 0.84f, COL_INK_TITLE);

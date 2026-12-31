@@ -128,7 +128,7 @@ public class ProgressiveStructureBuilder {
                     : generateCityWallPlacements(level, kingdom);
             if (placements.isEmpty()) return false;
 
-            int totalTicks = Math.max(40, (int) Math.round((structure.buildTimeSeconds * 20) / speedMult));
+            int totalTicks = Math.max(80, (int) Math.round((structure.buildTimeSeconds * 20 * 2.0) / speedMult));
             double blocksPerTick = Math.max(1.0, (double) placements.size() / totalTicks);
 
             ACTIVE_JOBS.add(ConstructionJob.forWall(
@@ -176,7 +176,7 @@ public class ProgressiveStructureBuilder {
         List<ItemStack> savedItems = new ArrayList<>();
 
         int totalLayers = Math.max(1, size.getY());
-        int totalTicks = Math.max(20, (int) Math.round((structure.buildTimeSeconds * 20) / speedMult));
+        int totalTicks = Math.max(60, (int) Math.round((structure.buildTimeSeconds * 20 * 2.0) / speedMult));
         double ticksPerLayer = (double) totalTicks / totalLayers;
 
         ACTIVE_JOBS.add(ConstructionJob.forNbt(
@@ -233,7 +233,7 @@ public class ProgressiveStructureBuilder {
             job.approachTicks++;
             int wy = KingdomNpcManager.findSafeStandingY(level, current.walkX(), job.kingdomCenterY - 2, current.walkZ());
             if (job.approachTicks % 10 == 1) {
-                KingdomNpcManager.moveNpcStepToward(level, builderNpc, current.walkX() + 0.5, wy, current.walkZ() + 0.5, 1.25);
+                KingdomNpcManager.moveNpcStepToward(level, builderNpc, current.walkX() + 0.5, wy, current.walkZ() + 0.5, 0.70);
             }
             double distSq = builderNpc.distanceToSqr(current.walkX() + 0.5, wy, current.walkZ() + 0.5);
             if (distSq <= 12.0 * 12.0 || job.approachTicks >= MAX_APPROACH_TICKS) {
@@ -267,7 +267,7 @@ public class ProgressiveStructureBuilder {
                 if (distSq > 28.0 * 28.0) {
                     builderNpc.teleportTo(lastPlaced.walkX() + 0.5, wy, lastPlaced.walkZ() + 0.5);
                 } else {
-                    KingdomNpcManager.moveNpcStepToward(level, builderNpc, lastPlaced.walkX() + 0.5, wy, lastPlaced.walkZ() + 0.5, 1.30);
+                    KingdomNpcManager.moveNpcStepToward(level, builderNpc, lastPlaced.walkX() + 0.5, wy, lastPlaced.walkZ() + 0.5, 0.75);
                 }
                 builderNpc.getLookControl().setLookAt(
                         lastPlaced.pos().getX() + 0.5,
@@ -290,7 +290,7 @@ public class ProgressiveStructureBuilder {
         if (!job.builderArrived && builderNpc != null) {
             job.approachTicks++;
             if (job.approachTicks % 10 == 1) {
-                KingdomNpcManager.moveNpcStepToward(level, builderNpc, workX + 0.5, workY, workZ + 0.5, 1.25);
+                KingdomNpcManager.moveNpcStepToward(level, builderNpc, workX + 0.5, workY, workZ + 0.5, 0.70);
             }
             double distSq = builderNpc.distanceToSqr(workX + 0.5, workY, workZ + 0.5);
             if (distSq <= 12.0 * 12.0 || job.approachTicks >= MAX_APPROACH_TICKS) {
@@ -329,7 +329,7 @@ public class ProgressiveStructureBuilder {
             int orbitX = job.placeOrigin.getX() + (job.size.getX() / 2) + (int) Math.round(Math.cos(angle) * halfR);
             int orbitZ = job.placeOrigin.getZ() + (job.size.getZ() / 2) + (int) Math.round(Math.sin(angle) * halfR);
             int orbitY = KingdomNpcManager.findSafeStandingY(level, orbitX, job.placeOrigin.getY() - 2, orbitZ);
-            KingdomNpcManager.moveNpcStepToward(level, builderNpc, orbitX + 0.5, orbitY, orbitZ + 0.5, 1.15);
+            KingdomNpcManager.moveNpcStepToward(level, builderNpc, orbitX + 0.5, orbitY, orbitZ + 0.5, 0.65);
             builderNpc.getLookControl().setLookAt(
                     job.placeOrigin.getX() + (job.size.getX() / 2.0),
                     job.placeOrigin.getY() + job.nextLayer + 0.5,
@@ -660,7 +660,7 @@ public class ProgressiveStructureBuilder {
             int homeX = job.kingdomCenterX + 3;
             int homeZ = job.kingdomCenterZ + 2;
             int homeY = KingdomNpcManager.findSafeStandingY(level, homeX, job.kingdomCenterY - 2, homeZ);
-            KingdomNpcManager.moveNpcStepToward(level, builderNpc, homeX + 0.5, homeY, homeZ + 0.5, 1.10);
+            KingdomNpcManager.moveNpcStepToward(level, builderNpc, homeX + 0.5, homeY, homeZ + 0.5, 0.65);
         }
 
         if (player != null) {

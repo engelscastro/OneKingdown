@@ -7,12 +7,14 @@ import grouponekingdown.onekingdown.client.gui.GeneralCommandOverlay;
 import grouponekingdown.onekingdown.client.gui.KingDialogueOverlay;
 import grouponekingdown.onekingdown.client.gui.KingdomMinimapOverlay;
 import grouponekingdown.onekingdown.client.map.WorldMapCache;
+import grouponekingdown.onekingdown.client.model.DirigivelModel;
 import grouponekingdown.onekingdown.client.model.DrowModel;
 import grouponekingdown.onekingdown.client.model.EscorpiaoDrowModel;
 import grouponekingdown.onekingdown.client.model.FeraDoPantanoModel;
 import grouponekingdown.onekingdown.client.model.OrcNv1Model;
 import grouponekingdown.onekingdown.client.model.TapeteVoadorModel;
 import grouponekingdown.onekingdown.client.model.VermeModel;
+import grouponekingdown.onekingdown.client.renderer.DirigivelRenderer;
 import grouponekingdown.onekingdown.client.renderer.KingdomGuardRenderer;
 import grouponekingdown.onekingdown.client.renderer.KingdomHumanoidRenderer;
 import grouponekingdown.onekingdown.client.renderer.SimpleMobRenderer;
@@ -156,6 +158,7 @@ public class Onekingdown {
             event.registerLayerDefinition(DrowModel.LAYER_LOCATION, DrowModel::createBodyLayer);
             event.registerLayerDefinition(EscorpiaoDrowModel.LAYER_LOCATION, EscorpiaoDrowModel::createBodyLayer);
             event.registerLayerDefinition(TapeteVoadorModel.LAYER_LOCATION, TapeteVoadorModel::createBodyLayer);
+            event.registerLayerDefinition(DirigivelModel.LAYER_LOCATION, DirigivelModel::createBodyLayer);
         }
 
         @SubscribeEvent
@@ -228,6 +231,7 @@ public class Onekingdown {
                             0.9F, Identifier.fromNamespaceAndPath(MODID, "textures/entity/escorpiao_drown.png")));
 
             event.registerEntityRenderer(ModEntities.TAPETE_VOADOR.get(), TapeteVoadorRenderer::new);
+            event.registerEntityRenderer(ModEntities.DIRIGIVEL.get(), DirigivelRenderer::new);
 
             // Renderizadores dos 5 Herois das Divindades (skins 64x64)
             event.registerEntityRenderer(ModEntities.HERO_MYSTRA.get(), ctx ->
@@ -262,6 +266,7 @@ public class Onekingdown {
             NeoForge.EVENT_BUS.addListener(KingDialogueOverlay::onClientTick);
             NeoForge.EVENT_BUS.addListener(WorldMapCache::onClientTick);
             NeoForge.EVENT_BUS.addListener(KingdomSoundManager::onClientTick);
+            NeoForge.EVENT_BUS.addListener(DirigivelRenderer::onCameraDistance);
         }
     }
 }

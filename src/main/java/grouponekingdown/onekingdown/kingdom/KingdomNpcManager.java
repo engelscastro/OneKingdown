@@ -180,6 +180,7 @@ public class KingdomNpcManager {
             case "CLERIC" -> ROLE_CLERIC_UNIT.equals(role);
             case "MAGE" -> ROLE_MAGE_UNIT.equals(role);
             case "HERO" -> ROLE_HERO_UNIT.equals(role);
+            case "BUILDER" -> ROLE_BUILDER_UNIT.equals(role);
             default -> isCombatantRole(role);
         };
     }
@@ -838,6 +839,12 @@ public class KingdomNpcManager {
                         e.discard();
                         continue;
                     }
+                    if (e instanceof Mob builderMob) {
+                        var spd = builderMob.getAttribute(Attributes.MOVEMENT_SPEED);
+                        if (spd != null && spd.getBaseValue() > 0.32) {
+                            spd.setBaseValue(0.30);
+                        }
+                    }
                     hasBuilder = true;
                 }
                 case ROLE_HERO_UNIT -> {
@@ -1133,6 +1140,10 @@ public class KingdomNpcManager {
         builder.setCustomName(Component.literal("§6§lConstrutor Real"));
         builder.setCustomNameVisible(true);
         builder.setPersistenceRequired();
+        var spdAttr = builder.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (spdAttr != null) {
+            spdAttr.setBaseValue(0.30);
+        }
         builder.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
 
         CompoundTag tag = builder.getPersistentData();
@@ -2424,6 +2435,7 @@ public class KingdomNpcManager {
                 case "CLERIC" -> "clerigo";
                 case "MAGE" -> "mago";
                 case "HERO" -> "heroi";
+                case "BUILDER" -> "construtor";
                 default -> "combatente";
             };
             general.sendSystemMessage(Component.literal("§c[Tropas] Nenhum " + label + " encontrado para receber a ordem."));
@@ -2437,7 +2449,7 @@ public class KingdomNpcManager {
         int targetCount = (groupSize <= 0) ? guards.size() : Math.min(groupSize, guards.size());
         List<Mob> selected = guards.subList(0, targetCount);
 
-        int sideLen = (kingdom.getMaxX() - 2) - (kingdom.getMinX() + 2);
+        int sideLen = Math.max(1, (kingdom.getMaxX() - 5) - (kingdom.getMinX() + 5));
         int perimeter = Math.max(4, sideLen * 4);
 
         String newStatus = switch (order) {
@@ -2510,13 +2522,14 @@ public class KingdomNpcManager {
         );
 
         String ownerId = kingdom.ownerUuid;
-        int sideLen = (kingdom.getMaxX() - 2) - (kingdom.getMinX() + 2);
+        int sideLen = Math.max(1, (kingdom.getMaxX() - 5) - (kingdom.getMinX() + 5));
         int perimeter = Math.max(4, sideLen * 4);
 
         for (Entity e : overworld.getEntities((Entity) null, searchBox, ent ->
                 ent instanceof Mob && ent.isAlive()
                         && ownerId.equals(ent.getPersistentData().getString(TAG_OWNER).orElse("")))) {
             Mob mob = (Mob) e;
+            if (mob.isPassenger()) continue;
             String role = mob.getPersistentData().getString(TAG_ROLE).orElse("");
 
             if (ROLE_MINER_UNIT.equals(role)) {
@@ -2546,13 +2559,16 @@ public class KingdomNpcManager {
             }
 
             if (ROLE_BUILDER_UNIT.equals(role)) {
-                BlockPos carp = kingdom.getCarpenterPos();
-                if (mob.getNavigation().isDone()
-                        && mob.distanceToSqr(carp.getX() - 0.5, carp.getY(), carp.getZ() + 0.5) > 12.0 * 12.0) {
-                    BlockPos carpFront = getCarpenterMasterPos(overworld, kingdom);
-                    moveNpcStepToward(overworld, mob, carpFront.getX() - 1.5, carpFront.getY(), carpFront.getZ() + 0.5, 1.05);
+                String builderOrder = mob.getPersistentData().getString("onekingdown_order").orElse("");
+                if (builderOrder.isEmpty()) {
+                    BlockPos carp = kingdom.getCarpenterPos();
+                    if (mob.getNavigation().isDone()
+                            && mob.distanceToSqr(carp.getX() - 0.5, carp.getY(), carp.getZ() + 0.5) > 12.0 * 12.0) {
+                        BlockPos carpFront = getCarpenterMasterPos(overworld, kingdom);
+                        moveNpcStepToward(overworld, mob, carpFront.getX() - 1.5, carpFront.getY(), carpFront.getZ() + 0.5, 1.05);
+                    }
+                    continue;
                 }
-                continue;
             }
 
             if (ROLE_CLERIC_UNIT.equals(role)) {
@@ -2561,7 +2577,7 @@ public class KingdomNpcManager {
                 if (busyHealing && !hasOrder) continue;
             }
 
-            if (!isCombatantRole(role)) continue;
+            if (!isCombatantRole(role) && !ROLE_BUILDER_UNIT.equals(role)) continue;
             Mob guard = mob;
             if (guard.getTarget() != null && guard.getTarget().isAlive()) continue;
 
@@ -2572,11 +2588,17 @@ public class KingdomNpcManager {
             switch (order) {
                 case "FOLLOW_GENERAL" -> {
                     double distSq = guard.distanceToSqr(general);
+                    boolean generalInAirOrMounted = general.isPassenger()
+                            || !general.onGround()
+                            || general.getAbilities().flying;
+                    if (generalInAirOrMounted) {
+                        break;
+                    }
                     if (ROLE_CLERIC_UNIT.equals(role) && distSq > 28.0 * 28.0) {
                         int ty = findSafeStandingY(overworld, general.getBlockX() + 1, general.getBlockY() - 2, general.getBlockZ() + 1);
                         guard.teleportTo(general.getBlockX() + 1.5, ty, general.getBlockZ() + 1.5);
                     } else if (distSq > 4.0 * 4.0) {
-                        moveNpcStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.25);
+                        moveNpcStepToward(overworld, guard, general.getX(), general.getY(), general.getZ(), 1.10);
                     }
                 }
                 case "SURROUND" -> {
@@ -2584,7 +2606,8 @@ public class KingdomNpcManager {
                     int[] wp = getPerimeterPoint(kingdom, posOnPerimeter);
                     int ty = findSafeStandingY(overworld, wp[0], kingdom.centerY, wp[1]);
 
-                    if (guard.distanceToSqr(wp[0] + 0.5, ty, wp[1] + 0.5) <= 4.5 * 4.5) {
+                    if (guard.distanceToSqr(wp[0] + 0.5, ty, wp[1] + 0.5) <= 5.5 * 5.5
+                            || guard.getNavigation().isDone()) {
                         posOnPerimeter = (posOnPerimeter + 12) % perimeter;
                         data.putInt("onekingdown_patrol_pos", posOnPerimeter);
                         wp = getPerimeterPoint(kingdom, posOnPerimeter);
@@ -2734,10 +2757,10 @@ public class KingdomNpcManager {
     }
 
     private static int[] getPerimeterPoint(KingdomData.Kingdom kingdom, int posOnPerimeter) {
-        int minX = kingdom.getMinX() + 2;
-        int maxX = kingdom.getMaxX() - 2;
-        int minZ = kingdom.getMinZ() + 2;
-        int maxZ = kingdom.getMaxZ() - 2;
+        int minX = kingdom.getMinX() + 5;
+        int maxX = kingdom.getMaxX() - 5;
+        int minZ = kingdom.getMinZ() + 5;
+        int maxZ = kingdom.getMaxZ() - 5;
         int sideLen = Math.max(1, maxX - minX);
         int perimeter = sideLen * 4;
         int p = Math.floorMod(posOnPerimeter, perimeter);

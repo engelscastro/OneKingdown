@@ -121,6 +121,11 @@ public class ModEntities {
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "tapete_voador")
     );
 
+    public static final ResourceKey<EntityType<?>> DIRIGIVEL_KEY = ResourceKey.create(
+            Registries.ENTITY_TYPE,
+            Identifier.fromNamespaceAndPath(Onekingdown.MODID, "dirigivel")
+    );
+
     public static final ResourceKey<EntityType<?>> HERO_MYSTRA_KEY = ResourceKey.create(
             Registries.ENTITY_TYPE,
             Identifier.fromNamespaceAndPath(Onekingdown.MODID, "hero_mystra")
@@ -293,6 +298,13 @@ public class ModEntities {
                     .clientTrackingRange(10)
                     .build(TAPETE_VOADOR_KEY));
 
+    public static final DeferredHolder<EntityType<?>, EntityType<DirigivelEntity>> DIRIGIVEL =
+            ENTITY_TYPES.register("dirigivel", () -> EntityType.Builder
+                    .of(DirigivelEntity::new, MobCategory.MISC)
+                    .sized(9.0F, 4.0F)
+                    .clientTrackingRange(16)
+                    .build(DIRIGIVEL_KEY));
+
     public static final DeferredHolder<EntityType<?>, EntityType<DeityHeroEntity>> HERO_MYSTRA =
             ENTITY_TYPES.register("hero_mystra", () -> EntityType.Builder
                     .of(DeityHeroEntity::new, MobCategory.CREATURE)
@@ -360,6 +372,7 @@ public class ModEntities {
         event.put(DROW_3.get(), OrcInvasionMob.createDrowAttributes().build());
         event.put(ESCORPIAO_DROW.get(), OrcInvasionMob.createEscorpiaoAttributes().build());
         event.put(TAPETE_VOADOR.get(), TapeteVoadorEntity.createAttributes().build());
+        event.put(DIRIGIVEL.get(), DirigivelEntity.createAttributes().build());
         event.put(HERO_MYSTRA.get(), DeityHeroEntity.createAttributes().build());
         event.put(HERO_KELEMVOR.get(), DeityHeroEntity.createAttributes().build());
         event.put(HERO_SILVANUS.get(), DeityHeroEntity.createAttributes().build());
